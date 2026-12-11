@@ -103,7 +103,7 @@ STARS = {
         mu1=False,
         molists=[_env("AGF_ARCMOL", "~/turbo/arcturus/gfMOLarc.20.11"), LD+"gfTiO.20.11", LD+"H2O-8.20.11"],
         dw=-0.02,
-        fwhm=5.0,                     # weak-line scan at iter 7 (all lines at iter 0: 6.5, the old R2700 value)
+        fwhm=5.0,                     # weak-line scan at iter 7 (all lines at iter 0: 6.5)
         vsys=0.0,                     # obs already shifted by V0 = 82.0 km/s (agf_obs.py)
         sigma=0.005, floor=0.010,
         fit_abund=True),

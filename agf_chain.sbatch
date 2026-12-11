@@ -11,7 +11,7 @@
 #SBATCH --output=logs/chain-%j.out
 # site-specific environment (Tempest): edit for another cluster; submit from the repository directory
 source /mnt/shared/moduleapps/eb/Anaconda3/2022.05/etc/profile.d/conda.sh
-conda activate jwst
+[ -n "$AGF_CONDA_ENV" ] && conda activate "$AGF_CONDA_ENV"
 export PYTHONUNBUFFERED=1 OMP_NUM_THREADS=1 PATH=${AGF_SYNSPEC:-$HOME/projects/synspec}/bin:$PATH
 cd ${SLURM_SUBMIT_DIR}
 if [ "$1" != "-" ]; then echo "== re-solve $1"; date; python agf_solve.py $1 2>&1 | grep -v -i warn; fi

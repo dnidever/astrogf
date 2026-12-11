@@ -1,7 +1,8 @@
 # astrogf: astrophysical log gf and vdW damping from the Sun and Arcturus (Jacobian least squares)
 
 Calibrates the log gf and van der Waals damping of a synspec atomic line list against FTS atlases of the Sun
-(disk centre) and Arcturus, over 9000–18000 Å (JWST/NIRSpec's G140H/G235H range). Synthesis runs on a SLURM
+(disk centre) and Arcturus. The first goal is an astrophysically adjusted list from 9000 Å to 2 µm. The current
+configuration (`WMIN`, `WMAX` in `agf_config.py`) and prepared spectra cover 9000–18000 Å. Synthesis runs on a SLURM
 cluster. External inputs (atlases, atmospheres, synspec) are described in [DATA.md](DATA.md).
 
 ## Setup
@@ -15,7 +16,8 @@ Paths come from environment variables; the defaults are in parentheses:
 | `AGF_ARCMOL` | Arcturus molecular list | `~/turbo/arcturus/gfMOLarc.20.11` |
 | `AGF_DR17` | DR17 atomic list, for the comparison script only | `~/dr17_linelists/dr17atoms.11` |
 
-The `.sbatch` files carry site-specific account, partition and conda lines. Submit them from the repository
+The `.sbatch` files carry site-specific account, partition and conda lines; set `AGF_CONDA_ENV` to the
+conda environment to activate. Submit them from the repository
 directory: logs go to `logs/`, so create it first.
 
 ## The idea in one paragraph
