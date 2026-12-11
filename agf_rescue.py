@@ -16,7 +16,8 @@ proxy wins (a feature already next to an active parameter is left to the fit). I
 linear curve of growth: depth ~ DMIN * 10**(proxy - PROXY_MIN), DMIN being the depth at the candidate threshold
 (Sun 0.003, Arcturus 0.01); boost = log10((D + d) / d), and a line that would need more than MAX_BOOST is
 not taken. Lines found in both stars get the mean boost. A line found in one star only is dropped if, at that
-boost, it would exceed the detection level in the other star where that star has usable pixels.
+boost, it would exceed the detection level in the other star, or if the other star has no usable pixels there
+(nothing could confirm it; such features are often telluric residuals in one atlas).
 The output feeds agf_setup.py --rescue.
 """
 import sys, argparse
@@ -38,6 +39,8 @@ def main():
     ap.add_argument("out")
     ap.add_argument("--iter", type=int, default=18, help="state whose active parameters are left to the fit")
     ap.add_argument("--max-boost", type=float, default=2.5)
+    ap.add_argument("--allow-uncovered", action="store_true",
+                    help="keep one-star detections where the other star has no usable pixels (default: drop them)")
     arg = ap.parse_args()
     X.G["obs"] = {s: dict(np.load(C.OBSDIR + s + ".npz")) for s in C.STARS}
     ch = X.load_chunks()
@@ -98,7 +101,7 @@ def main():
         print("{}: {} chunks, {} deficit features, {} assigned to a candidate line".format(star, len(chunks), nfeat, nres))
     # consistency with the other star: a line found in one star only must stay below the detection level in the
     # other (where that star has usable pixels at the line), at the boost the first star asks for
-    nrej = 0
+    nrej = nunc = 0
     for li in list(found):
         ent = found[li]
         boost = np.mean([e[2] for e in ent])
@@ -109,11 +112,15 @@ def main():
             o = X.G["obs"][s]
             i0, i1 = np.searchsorted(o["wave"], [w[j] - 0.1, w[j] + 0.1])
             if i1 - i0 < 5 or o["ok"][i0:i1].mean() < 0.5:
-                continue
+                if arg.allow_uncovered:
+                    continue
+                del found[li]; nunc += 1                     # nothing can confirm it (e.g. Arcturus-only in a
+                break                                        # telluric band where the Sun atlas has a gap)
             if DMIN[s] * 10 ** (prs[s][j] + boost - C.PROXY_MIN[s]) > THR[s]:
                 del found[li]; nrej += 1
                 break
-    print("rejected {} lines that would appear where the other star shows no deficit; {} left".format(nrej, len(found)))
+    print("rejected {} lines that would appear where the other star shows no deficit, {} found in one star where the "
+          "other has no usable pixels; {} left".format(nrej, nunc, len(found)))
     with open(arg.out, "w") as fh:
         fh.write("# line_index wave(A) code Elow(cm-1) loggf_start cur_offset boost_total stars depths\n")
         for li in sorted(found, key=lambda q: a["v"][q, 0]):

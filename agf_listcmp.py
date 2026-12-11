@@ -5,7 +5,7 @@ usage:
       Synthesizes every model corner of each chunk with each list (lines within the list's own wavelength coverage
       W0:W1 only, e.g. dr17=dr17atoms.11@15000:17000). Lists without the 999999.9999 nm end record get one. Arcturus is synthesized twice per list: with the starting
       abundances ("start") and with the abundances fitted at state ITER ("fit").
-  python agf_listcmp.py chi2 [--out diag/listcmp]
+  python agf_listcmp.py chi2 [--out diag/listcmp] [--lists a,b,c]
       Per chunk and per star: corner interpolation, Gaussian broadening (STARS fwhm), then a fit of velocity and a
       linear continuum for each list separately. chi2 uses one common pixel set for all lists: usable atlas pixels
       that are not deep cores (< DEEP_CORE) in any list's model. No residual clipping. Writes OUT_chunks.txt and
@@ -189,6 +189,8 @@ def chi2(arg):
     ch = load_chunks()
     have = available()
     names = sorted({k[0] for k in have})
+    if arg.lists:
+        names = [n for n in names if n in arg.lists.split(",")]
     rows = []
     for star, abl in (("sun", ["start"]), ("arcturus", ["start", "fit"])):
         keys_all = [(n, ab) for n in names for ab in abl if (n, star, ab) in have]
@@ -306,9 +308,9 @@ def plot(arg):
     ch = load_chunks()
     have = available()
     names = arg.lists.split(",")
-    cols = {"start": "0.55", "final": "C1", "fit2": "C3", "dr17": "C0"}
-    labs = {"start": "starting list", "final": "calibrated, first fit", "fit2": "calibrated (this work)",
-            "dr17": "APOGEE DR17"}
+    cols = {"start": "0.55", "final": "C8", "fit2": "C1", "fit3": "C3", "dr17": "C0"}
+    labs = {"start": "starting list", "final": "fit 1", "fit2": "fit 2 (+rescue, +DR17 lines)",
+            "fit3": "fit 3 (rescued lines protected)", "dr17": "APOGEE DR17"}
     c = int(np.searchsorted(ch["c0"], 0.5 * (arg.w0 + arg.w1)) - 1)
     fig, ax = plt.subplots(4, 1, figsize=(13, 9.5 if arg.changes else 8.5), sharex=True,
                            gridspec_kw=dict(height_ratios=[3, 1.2, 3, 1.2]))
@@ -350,6 +352,7 @@ def main():
     r = sp.add_parser("run"); r.add_argument("ncpu", type=int); r.add_argument("lists", nargs="+")
     r.add_argument("--iter", type=int, default=18); r.add_argument("--chunks", default=None)
     x = sp.add_parser("chi2"); x.add_argument("--out", default=C.ROOT + "diag/listcmp")
+    x.add_argument("--lists", default=None, help="comma-separated list names (default: all synthesized)")
     p = sp.add_parser("plot"); p.add_argument("w0", type=float); p.add_argument("w1", type=float)
     p.add_argument("--out", default=None); p.add_argument("--lists", default="start,final,dr17")
     p.add_argument("--abund", default="fit"); p.add_argument("--changes", default=None)

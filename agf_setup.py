@@ -73,6 +73,8 @@ def main():
     ap.add_argument("--init-state", default=None)
     ap.add_argument("--init-families", default=None)
     ap.add_argument("--init-list", default=None, help="starting list of the earlier fit, if not ATOMLIST")
+    ap.add_argument("--reset", default=None, help="lines (agf_rescue.py format) whose warm-start gf and damping are "
+                                                  "ignored: they start from the list's own values")
     arg = ap.parse_args()
     os.makedirs(C.SETUPDIR, exist_ok=True)
     os.makedirs(C.STATEDIR, exist_ok=True)
@@ -110,6 +112,13 @@ def main():
                 init_gf[k] = g
                 if d is not None:
                     init_dm[k] = d
+        if arg.reset:
+            nr = 0
+            for l in open(arg.reset):
+                if not l.startswith("#"):
+                    t = l.split(); q = (round(float(t[2]), 2), int(round(float(t[1]) * 1000)))
+                    nr += (init_gf.pop(q, None) is not None); init_dm.pop(q, None)
+            print(nr, "warm-start values reset")
         init_abu = {int(z): float(v) for z, v in zip(ost["abu_z"], ost["abu_val"])}
         print("start values from", arg.init_state, ":", len(fv), "families")
     keep = []
