@@ -9,6 +9,7 @@ import os
 #   AGF_ROOT     working directory for setup/, obs/, runs/, state/, diag/   (the directory of this file)
 #   AGF_SYNSPEC  synspec install with python/ (synple-derived package) and bin/ (synspec54)   (~/projects/synspec)
 #   AGF_MARCS    MARCS model atmospheres (mod_z*/ subdirectories)   (~/atmos/MARCS_v3_2016)
+#   AGF_ATOMLIST starting atomic list   (synspec's gfATO.19.11)
 #   AGF_ARCMOL   Arcturus molecular list (CN/CO/OH with the Arcturus calibration)   (~/turbo/arcturus/gfMOLarc.20.11)
 HOME = os.path.expanduser("~")
 _env = lambda k, d: os.path.expanduser(os.environ.get(k, d))
@@ -17,7 +18,8 @@ _SYN = _env("AGF_SYNSPEC", "~/projects/synspec").rstrip("/")
 SYNPY = _SYN + "/python"                                  # synple-derived python package
 SYNBIN = _SYN + "/bin"                                    # synspec54 with the ExoMol PF fix (IPFEXO=2 default)
 LD = SYNPY + "/synspec/linelists/"
-ATOMLIST = LD + "gfATO.19.11"                            # starting atomic list (offsets are relative to this)
+ATOMLIST = _env("AGF_ATOMLIST", LD + "gfATO.19.11")      # starting atomic list (offsets are relative to this);
+                                                         # AGF_ATOMLIST e.g. for a list with added lines
 SETUPDIR = ROOT + "setup/"                               # families, chunks, initial parameters
 OBSDIR = ROOT + "obs/"                                   # prepared observed spectra (agf_obs.py output)
 RUNDIR = ROOT + "runs/"                                  # synthesis output per iteration
@@ -48,9 +50,11 @@ COLOR_GAP = 0.3                       # A: extra gap between influence intervals
 DGF = 0.2                             # finite-difference step, dex (gf)
 DDMP = 0.2                            # finite-difference step, dex (log gamma6)
 GF_PRIOR_SIG = 0.5                    # soft prior on Delta log gf (no lab grade known); overridden per line
-GF_BOUNDS = (-2.0, 0.75)              # APOGEE's limits for lines without lab uncertainty
-DMP_PRIOR_SIG = 0.2                   # soft prior on Delta log gamma6 around the starting list
-DMP_BOUNDS = (-0.7, 0.7)
+GF_BOUNDS = (-2.0, 2.5)               # upper end well above APOGEE's +0.75: many predicted (theoretical) gfs
+                                      # in the starting list are 1-2 dex too low (e.g. Fe I 16075.9, 15967.7)
+DMP_PRIOR_SIG = 0.5                   # soft prior on Delta log gamma6 around the starting list (0.2 in the
+                                      # first fit held damping ~0.1 dex low vs DR17)
+DMP_BOUNDS = (-1.0, 1.0)
 PRIOR_OVERRIDE = SETUPDIR + "prior_override.txt"   # optional: wave(A) code sigma lo hi  (e.g. 2x NIST grade)
 ABU_PRIOR_SIG = 0.15                  # Arcturus per-element abundance prior (dex) around the starting value
 ABU_FIXED = [6, 7, 8]                 # C, N, O: set by molecules (Smith+13), never freed

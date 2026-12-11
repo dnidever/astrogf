@@ -10,8 +10,10 @@ usage:
       linear continuum for each list separately. chi2 uses one common pixel set for all lists: usable atlas pixels
       that are not deep cores (< DEEP_CORE) in any list's model. No residual clipping. Writes OUT_chunks.txt and
       prints the totals.
-  python agf_listcmp.py plot W0 W1 [--out FILE.png] [--lists a,b,c] [--abund start|fit]
+  python agf_listcmp.py plot W0 W1 [--out FILE.png] [--lists a,b,c] [--abund start|fit] [--changes LIST.11 [--base BASE.11]]
       Atlas and each list's model (after the same nuisance fit) for both stars over [W0, W1], with residuals.
+      --changes LIST.11 (a calibrated list from agf_apply.py) marks every line that differs from the starting
+      list (see mark_changes).
 
 The molecular lists, atmospheres and broadening are the same for every atomic list (agf_config), so differences
 come from the atomic list alone.
@@ -217,6 +219,75 @@ def chi2(arg):
                         star, ab, k[0], nch, n, x, rms))
 
 
+SYM = {1: "H", 2: "He", 3: "Li", 4: "Be", 5: "B", 6: "C", 7: "N", 8: "O", 9: "F", 10: "Ne", 11: "Na", 12: "Mg",
+       13: "Al", 14: "Si", 15: "P", 16: "S", 17: "Cl", 18: "Ar", 19: "K", 20: "Ca", 21: "Sc", 22: "Ti", 23: "V",
+       24: "Cr", 25: "Mn", 26: "Fe", 27: "Co", 28: "Ni", 29: "Cu", 30: "Zn", 37: "Rb", 38: "Sr", 39: "Y", 40: "Zr",
+       56: "Ba", 57: "La", 58: "Ce", 60: "Nd", 63: "Eu"}
+
+
+def species(code):
+    z = int(np.floor(code + 1e-6)); ion = int(round((code - z) * 100))
+    return "{} {}".format(SYM.get(z, str(z)), "I" * (ion + 1))
+
+
+def mark_changes(axes, stars, listfile, w0, w1, thr=0.02, base=None):
+    """Ticks at every line that differs between the starting list and `listfile`, at the line's own wavelength,
+    in each star's panel where the line is strong enough to see (proxy > PROXY_MIN - 0.5, at the new gf).
+      red      gf changed (own parameter; label: species, delta gf, delta log gamma6)
+      green    damping changed (own parameter)
+      magenta  rescued line (was far too weak; started from agf_rescue.py)
+      dashed   damping changed by the species-wide offset only (agf_apply --dmp-species), unlabelled
+      cyan     line added to the starting list (agf_addlines.py; needs base=the merged list the fit started from,
+               since listfile is compared with base line by line); label "+species"
+    Labels go above the top panel; nearby lines of one species with the same changes share a label."""
+    import matplotlib.transforms as mt
+    from agf_setup import proxy
+    a = L.read(base or C.ATOMLIST); b = L.read(listfile)
+    idx = L.sublist(a, w0, w1)
+    added = np.zeros(len(idx), bool)
+    if base:
+        s0 = L.read(C.ATOMLIST); i0 = L.sublist(s0, w0 - 1, w1 + 1)
+        key0 = {(round(float(s0["v"][i, 1]), 2), int(round(s0["v"][i, 0] * 10000))) for i in i0}
+        added = np.array([(round(float(a["v"][i, 1]), 2), int(round(a["v"][i, 0] * 10000))) not in key0
+                          for i in idx], bool)
+    dg = b["v"][idx, L.GF] - a["v"][idx, L.GF]
+    dd = b["v"][idx, L.GW] - a["v"][idx, L.GW]
+    ch = (np.abs(dg) > thr) | (np.abs(dd) > thr) | added
+    rf = listfile[:-3] + "_rescued.npy"
+    resc = set(np.load(rf).tolist()) if os.path.exists(rf) else set()
+    spf = listfile[:-3] + "_species.txt"
+    spo = {}
+    if os.path.exists(spf):
+        for l in open(spf):
+            if not l.startswith("#"):
+                t = l.split(); spo[round(float(t[0]), 2)] = float(t[1])
+    vis = {s: proxy(b, idx, s) > C.PROXY_MIN[s] - 0.5 for s in stars}
+    labels = []
+    for k in np.where(ch)[0]:
+        li, w = int(idx[k]), b["v"][idx[k], 0] * 10
+        code = round(float(b["v"][idx[k], 1]), 2)
+        sp_only = abs(dg[k]) <= thr and code in spo and abs(dd[k] - spo[code]) < 1e-3
+        sp_only = sp_only and not added[k]
+        col = "c" if added[k] else ("m" if li in resc else ("C2" if abs(dg[k]) <= thr else "C3"))
+        for ax, s in zip(axes, stars):
+            if not vis[s][k]:
+                continue
+            tr = mt.blended_transform_factory(ax.transData, ax.transAxes)
+            if sp_only:
+                ax.plot([w, w], [0.93, 1.0], color="C2", lw=0.8, ls=":", alpha=0.7, transform=tr, clip_on=False)
+            else:
+                ax.plot([w, w], [0.90, 1.0], color=col, lw=1.2, transform=tr, clip_on=False)
+        if not sp_only and any(vis[s][k] for s in stars):
+            txt = ("+" if added[k] else "") + species(code) + (" gf{:+.2f}".format(dg[k]) if abs(dg[k]) > thr else "") + \
+                (" γ{:+.2f}".format(dd[k]) if abs(dd[k]) > thr else "")
+            if labels and labels[-1][2] == txt and w - labels[-1][0] < 0.15:
+                continue
+            labels.append((w, col, txt))
+    tr = mt.blended_transform_factory(axes[0].transData, axes[0].transAxes)
+    for w, col, txt in labels:
+        axes[0].text(w, 1.02, txt, rotation=90, fontsize=6, color=col, transform=tr, ha="center", va="bottom")
+
+
 def plot(arg):
     import matplotlib
     matplotlib.use("Agg")
@@ -225,10 +296,12 @@ def plot(arg):
     ch = dict(np.load(C.SETUPDIR + "chunks.npz"))
     have = available()
     names = arg.lists.split(",")
-    cols = {"start": "0.55", "final": "C3", "dr17": "C0"}
-    labs = {"start": "starting list", "final": "calibrated (this work)", "dr17": "APOGEE DR17"}
+    cols = {"start": "0.55", "final": "C1", "fit2": "C3", "dr17": "C0"}
+    labs = {"start": "starting list", "final": "calibrated, first fit", "fit2": "calibrated (this work)",
+            "dr17": "APOGEE DR17"}
     c = int(np.searchsorted(ch["c0"], 0.5 * (arg.w0 + arg.w1)) - 1)
-    fig, ax = plt.subplots(4, 1, figsize=(13, 8.5), sharex=True, gridspec_kw=dict(height_ratios=[3, 1.2, 3, 1.2]))
+    fig, ax = plt.subplots(4, 1, figsize=(13, 9.5 if arg.changes else 8.5), sharex=True,
+                           gridspec_kw=dict(height_ratios=[3, 1.2, 3, 1.2]))
     for j, star in enumerate(("sun", "arcturus")):
         ab = "start" if star == "sun" else arg.abund
         keys = [(n, ab) for n in names if (n, star, ab) in have and c in have[(n, star, ab)]]
@@ -249,8 +322,13 @@ def plot(arg):
         a0.set_ylabel("Sun (disk centre)" if star == "sun" else "Arcturus")
         a1.set_ylabel("obs − model"); a1.set_ylim(-0.08, 0.08)
         a0.legend(fontsize=8, loc="lower left", ncol=2)
+    if arg.changes:
+        mark_changes([ax[0], ax[2]], ["sun", "arcturus"], arg.changes, arg.w0, arg.w1, base=arg.base)
     ax[-1].set_xlabel("air wavelength (Å)")
-    ax[0].set_title("{:.0f}–{:.0f} Å".format(arg.w0, arg.w1))
+    if arg.changes:
+        ax[0].set_title("{:.0f}–{:.0f} Å".format(arg.w0, arg.w1), pad=70)
+    else:
+        ax[0].set_title("{:.0f}–{:.0f} Å".format(arg.w0, arg.w1))
     fig.tight_layout()
     fig.savefig(arg.out, dpi=110)
     print("wrote", arg.out)
@@ -264,7 +342,8 @@ def main():
     x = sp.add_parser("chi2"); x.add_argument("--out", default=C.ROOT + "diag/listcmp")
     p = sp.add_parser("plot"); p.add_argument("w0", type=float); p.add_argument("w1", type=float)
     p.add_argument("--out", default=None); p.add_argument("--lists", default="start,final,dr17")
-    p.add_argument("--abund", default="fit")
+    p.add_argument("--abund", default="fit"); p.add_argument("--changes", default=None)
+    p.add_argument("--base", default=None, help="list the --changes list was fitted from, if not the starting list")
     arg = ap.parse_args()
     if arg.cmd == "run":
         run(arg)

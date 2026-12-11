@@ -1,13 +1,18 @@
 """Step 1: candidate lines, families, chunks, coverage and initial parameters -> setup/ and state/iter00.npz.
 
-usage (Tempest): python agf_setup.py
+usage: python agf_setup.py [--rescue RESCUE.txt] [--init-state STATE.npz --init-families FAMILIES.npz]
 Rerun whenever obs/ changes (e.g. when more solar atlas arrives) -- before the first real iteration.
+  --rescue        lines from agf_rescue.py (far too weak in the starting list): their families become candidates
+                  and start at the rescue offset
+  --init-state    start values (gf, damping, Arcturus abundances) from an earlier fit, matched by family
+                  (matched line by line on species and wavelength, so they carry over to a list with added lines;
+                  --init-list: that fit's starting list, if not ATOMLIST)
 
 Candidates: families whose strength proxy (a crude log line-to-continuum opacity ratio, see proxy()) exceeds
 PROXY_MIN in either star and that have usable atlas pixels in at least one star. The proxy only needs to be
 generous: iteration 0 measures each parameter's real sensitivity from its Jacobian and prunes the useless ones.
 """
-import os, sys, json
+import os, sys, json, argparse
 import numpy as np
 import agf_config as C
 import agf_lines as L
@@ -63,6 +68,12 @@ def place_boundaries(lo_all, hi_all):
 
 
 def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--rescue", default=None)
+    ap.add_argument("--init-state", default=None)
+    ap.add_argument("--init-families", default=None)
+    ap.add_argument("--init-list", default=None, help="starting list of the earlier fit, if not ATOMLIST")
+    arg = ap.parse_args()
     os.makedirs(C.SETUPDIR, exist_ok=True)
     os.makedirs(C.STATEDIR, exist_ok=True)
     a = L.read(C.ATOMLIST)
@@ -76,10 +87,44 @@ def main():
     fams = L.families(a, idx, C.FAM_DE, C.FAM_DW)
     print(len(fams), "families")
     obs = {s: dict(np.load(C.OBSDIR + s + ".npz")) for s in C.STARS if os.path.exists(C.OBSDIR + s + ".npz")}
+    # rescue lines and warm-start values are matched by line identity (species, wavelength to 0.001 A), not by
+    # position, so they survive lines being added to the list
+    lkey = lambda lst, i: (round(float(lst["v"][i, 1]), 2), int(round(lst["v"][i, 0] * 10000)))
+    rescue = {}
+    if arg.rescue:
+        for l in open(arg.rescue):
+            if not l.startswith("#") and l.strip():
+                t = l.split()
+                rescue[(round(float(t[2]), 2), int(round(float(t[1]) * 1000)))] = float(t[6])
+        print(len(rescue), "rescue lines")
+    init_gf, init_dm, init_abu = {}, {}, {}
+    if arg.init_state:
+        ost, ofam = np.load(arg.init_state), np.load(arg.init_families)
+        ol = L.read(arg.init_list) if arg.init_list else a
+        fv = {}
+        for f, t, v in zip(ost["p_fam"], ost["p_type"], ost["p_val"]):
+            fv.setdefault(int(f), [0.0, None])[t] = float(v)
+        for f, (g, d) in fv.items():
+            for i in ofam["flat"][ofam["off"][f]:ofam["off"][f + 1]]:
+                k = lkey(ol, i)
+                init_gf[k] = g
+                if d is not None:
+                    init_dm[k] = d
+        init_abu = {int(z): float(v) for z, v in zip(ost["abu_z"], ost["abu_val"])}
+        print("start values from", arg.init_state, ":", len(fv), "families")
     keep = []
     for f in fams:
         k = np.array([pos[int(j)] for j in f])
-        fp = {s: np.log10(np.sum(10.0**ps[s][k])) for s in C.STARS}
+        keys = [lkey(a, j) for j in f]
+        r = [rescue[q] for q in keys if q in rescue]
+        g0 = [init_gf[q] for q in keys if q in init_gf]
+        d0 = [init_dm[q] for q in keys if q in init_dm]
+        off = max(r) if r else (g0[0] if g0 else 0.0)
+        dm0 = d0[0] if d0 else 0.0
+        off = float(np.clip(off, C.GF_BOUNDS[0], C.GF_BOUNDS[1]))
+        # proxy at the starting value, but never below the starting list's: a family the earlier fit weakened
+        # stays a candidate (otherwise it would silently return to its starting gf)
+        fp = {s: np.log10(np.sum(10.0**ps[s][k])) + max(off, 0.0) for s in C.STARS}
         if not any(fp[s] > C.PROXY_MIN[s] for s in C.STARS):
             continue
         wl = a["v"][f, 0] * 10.0
@@ -91,11 +136,12 @@ def main():
         if not vis:
             continue
         strong = any(fp[s] > C.STRONG_PROXY[s] for s in vis) and np.any(a["v"][f, L.GW] != 0.0)
-        keep.append(dict(idx=f, lo=lo, hi=hi, code=float(np.round(a["v"][f[0], 1], 2)),
+        keep.append(dict(idx=f, dm0=dm0, off=off, rescued=bool(r), lo=lo, hi=hi, code=float(np.round(a["v"][f[0], 1], 2)),
                          p_sun=fp["sun"], p_arc=fp["arcturus"], c_sun=cv["sun"], c_arc=cv["arcturus"],
                          strong=bool(strong)))
     nf = len(keep)
-    print(nf, "candidate families,", sum(k["strong"] for k in keep), "with damping parameters")
+    print(nf, "candidate families,", sum(k["strong"] for k in keep), "with damping parameters,",
+          sum(k["rescued"] for k in keep), "rescued")
     lo = np.array([k["lo"] for k in keep])
     hi = np.array([k["hi"] for k in keep])
     strong = np.array([k["strong"] for k in keep])
@@ -134,8 +180,13 @@ def main():
             n += len(m)
         print(n, "gf priors overridden")
     zs = np.array(sorted(set(int(np.floor(k["code"] + 1e-6)) for k in keep)))
-    np.savez(C.STATEDIR + "iter00.npz", p_fam=pf, p_type=pt, p_val=np.zeros(len(pf)), p_sig=sig, p_lo=plo,
-             p_hi=phi, p_active=np.ones(len(pf), bool), abu_z=zs, abu_val=np.zeros(len(zs)),
+    val = np.array([keep[f]["off"] if t == 0 else keep[f]["dm0"] for f, t in zip(pf, pt)])
+    val = np.clip(val, plo, phi)
+    print("start values: {} gf nonzero, {} damping nonzero".format(int(((pt == 0) & (val != 0)).sum()),
+                                                                    int(((pt == 1) & (val != 0)).sum())))
+    np.savez(C.SETUPDIR + "rescued.npz", fam=np.array([q for q in range(nf) if keep[q]["rescued"]], int))
+    np.savez(C.STATEDIR + "iter00.npz", p_fam=pf, p_type=pt, p_val=val, p_sig=sig, p_lo=plo,
+             p_hi=phi, p_active=np.ones(len(pf), bool), abu_z=zs, abu_val=np.array([init_abu.get(int(z), 0.0) for z in zs]),
              abu_free=np.zeros(len(zs), bool), vel_sun=np.full(nc, C.STARS["sun"]["vsys"]),
              vel_arcturus=np.full(nc, C.STARS["arcturus"]["vsys"]), iteration=0, jac_iter=-1, pruned=False)
     json.dump(dict(nfam=nf, nchunk=nc, nparam=len(pf), edges=[float(e) for e in edges]),

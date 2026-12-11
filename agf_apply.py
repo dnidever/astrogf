@@ -6,9 +6,10 @@ usage: python agf_apply.py ITER OUTNAME [--average N] [--dmp-species]
   --dmp-species  lines in WMIN-WMAX without a damping parameter of their own get their species' median fitted
                  damping offset (from well-constrained parameters: data-only sigma < 0.1 dex, >= 10 of them);
                  the gamma6 scale error is systematic per species, and medium lines in cool giants feel it
-Writes OUTNAME (.11) + .00, and OUTNAME_changes.txt (per family) and OUTNAME_species.txt (damping offsets).
+Writes OUTNAME (.11) + .00, and OUTNAME_changes.txt (per family; rescued = started from agf_rescue.py) and OUTNAME_species.txt (damping offsets),
+OUTNAME_rescued.npy (indices of lines in rescued families).
 """
-import sys, argparse
+import os, sys, argparse
 import numpy as np
 import agf_config as C
 import agf_lines as L
@@ -61,8 +62,12 @@ if arg.dmp_species:
             print("species {:.2f}: damping offset {:+.3f} (n={}, sd {:.3f})".format(cd, o, n, s))
 L.write(arg.out, b)
 with open(arg.out[:-3] + "_changes.txt", "w") as fh:
-    fh.write("# family centre(A) code dloggf dlog_gamma6 nlines\n")
+    rf = C.SETUPDIR + "rescued.npz"
+    resc = set(np.load(rf)["fam"].tolist()) if os.path.exists(rf) else set()
+    fh.write("# family centre(A) code dloggf dlog_gamma6 nlines rescued\n")
     for k in np.where((dgf != 0) | (ddm != 0))[0]:
-        fh.write("{} {:.3f} {:.2f} {:+.3f} {:+.3f} {}\n".format(k, 0.5*(fam["lo"][k]+fam["hi"][k]), fam["code"][k],
-                                                               dgf[k], ddm[k], len(members[k])))
+        fh.write("{} {:.3f} {:.2f} {:+.3f} {:+.3f} {} {}\n".format(k, 0.5*(fam["lo"][k]+fam["hi"][k]), fam["code"][k],
+                                                                  dgf[k], ddm[k], len(members[k]), int(k in resc)))
+if resc:
+    np.save(arg.out[:-3] + "_rescued.npy", np.concatenate([members[k] for k in sorted(resc)]))   # line indices
 print("wrote", arg.out, "families changed:", int(((dgf != 0) | (ddm != 0)).sum()))
