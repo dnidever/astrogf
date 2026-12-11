@@ -40,7 +40,7 @@ def main():
     ap.add_argument("--max-boost", type=float, default=2.5)
     arg = ap.parse_args()
     X.G["obs"] = {s: dict(np.load(C.OBSDIR + s + ".npz")) for s in C.STARS}
-    ch = dict(np.load(C.SETUPDIR + "chunks.npz"))
+    ch = X.load_chunks()
     fam = dict(np.load(C.SETUPDIR + "families.npz"))
     st = dict(np.load(C.STATEDIR + "iter{:02d}.npz".format(arg.iter)))
     a = L.read(C.ATOMLIST)

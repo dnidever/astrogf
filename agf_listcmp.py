@@ -26,6 +26,13 @@ import agf_lines as L
 
 CL = 299792.458
 OUT = C.RUNDIR + "listcmp/"
+
+
+def load_chunks():
+    """The chunking the comparison synthesis was run with (saved in OUT on the first run), so that a later setup
+    in the same AGF_ROOT, or another AGF_ROOT reading these models, uses the right windows."""
+    f = OUT + "chunks.npz"
+    return dict(np.load(f if os.path.exists(f) else C.SETUPDIR + "chunks.npz"))
 G = {}
 
 
@@ -67,7 +74,10 @@ def task(job):
 
 
 def run(arg):
-    ch = dict(np.load(C.SETUPDIR + "chunks.npz"))
+    ch = load_chunks()
+    if not os.path.exists(OUT + "chunks.npz"):
+        os.makedirs(OUT, exist_ok=True)
+        np.savez(OUT + "chunks.npz", **ch)
     st = dict(np.load(C.STATEDIR + "iter{:02d}.npz".format(arg.iter)))
     fitoff = {int(z): float(v) for z, v in zip(st["abu_z"], st["abu_val"]) if v != 0.0}
     lists, cover = {}, {}
@@ -176,7 +186,7 @@ def chunk_models(c, star, keys, f0, f1):
 
 def chi2(arg):
     G["obs"] = {s: dict(np.load(C.OBSDIR + s + ".npz")) for s in C.STARS}
-    ch = dict(np.load(C.SETUPDIR + "chunks.npz"))
+    ch = load_chunks()
     have = available()
     names = sorted({k[0] for k in have})
     rows = []
@@ -293,7 +303,7 @@ def plot(arg):
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     G["obs"] = {s: dict(np.load(C.OBSDIR + s + ".npz")) for s in C.STARS}
-    ch = dict(np.load(C.SETUPDIR + "chunks.npz"))
+    ch = load_chunks()
     have = available()
     names = arg.lists.split(",")
     cols = {"start": "0.55", "final": "C1", "fit2": "C3", "dr17": "C0"}

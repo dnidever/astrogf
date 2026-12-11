@@ -32,6 +32,10 @@ class Data:
         self.ch = dict(np.load(C.SETUPDIR + "chunks.npz"))
         self.obs = {s: dict(np.load(C.OBSDIR + s + ".npz")) for s in C.STARS
                     if os.path.exists(C.OBSDIR + s + ".npz")}
+        rf = C.SETUPDIR + "rescued.npz"          # families started by agf_rescue.py (far too weak at the start)
+        self.rescued = np.zeros(len(self.fam["lo"]), bool)
+        if os.path.exists(rf):
+            self.rescued[np.load(rf)["fam"]] = True
 
 
 def kernel(fwhm, dlnl):
@@ -114,6 +118,14 @@ def star_block(it, st, c, star, pids_all, zlist, fwhm=None):
             i0, i1, val = R[p]
             env[i0:i1] = np.maximum(env[i0:i1], np.abs(val))
     env = conv(env, k)
+    # pixels of rescued families are never masked: their model can still be far too weak (the rescue boost is a
+    # rough curve-of-growth guess), and masking would remove the very data that constrains them
+    prot = np.zeros(len(ow), bool)
+    lr = ow / (1 + v / CL)
+    for p in pids_all:
+        f = st["p_fam"][p]
+        if st["p_type"][p] == 0 and DATA.rescued[f]:
+            prot |= (lr >= DATA.fam["lo"][f] - C.RESCUE_PROTECT) & (lr <= DATA.fam["hi"][f] + C.RESCUE_PROTECT)
     # very deep cores (NLTE / chromosphere / 3D, e.g. Sr II 10327) are not fit: strong lines count by their wings
     owt0 = np.where(np.interp(ow / (1 + v / CL), wave, Bb) < C.DEEP_CORE, 0.0, owt)
     owt = owt0.copy()
@@ -122,6 +134,7 @@ def star_block(it, st, c, star, pids_all, zlist, fwhm=None):
         if it_n == 2:
             rr = np.abs(of - cont * np.interp(ow / (1 + v / CL), wave, Bb))
             bad = (rr > C.MASK_RESID[star]) & (np.interp(ow / (1 + v / CL), wave, env) < 0.5 * rr)
+            bad &= ~prot                                     # never hide the absorption a rescued line is for
             owt = np.where(bad, 0.0, owt0)
         lm = ow / (1 + v / CL)
         m = np.interp(lm, wave, Bb)
@@ -191,7 +204,7 @@ def chunk_system(it, st, c, zlist, prune):
     frozen = np.zeros(nl, bool)
     if prune:
         smax = np.array([C.SENS_MAX_SIG["gf" if t == 0 else "dmp"] for t in st["p_type"][pids]])
-        frozen |= sig_data > smax
+        frozen |= (sig_data > smax) & ~DATA.rescued[st["p_fam"][pids]]   # rescued families are kept
         # strongly correlated pairs: freeze the weaker
         while True:
             kk = np.where(~frozen)[0]

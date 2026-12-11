@@ -63,7 +63,7 @@ def main():
             m = fam["flat"][fam["off"][f]:fam["off"][f + 1]] - idx[0]
             fitted[m[(m >= 0) & (m < len(idx))]] = True
     # the comparison synthesis uses the chunking it was run with (runs/listcmp in this AGF_ROOT)
-    ch = dict(np.load(C.SETUPDIR + "chunks.npz"))
+    ch = X.load_chunks()
     have = X.available()
     feats = []                                              # (wave, star, type, depth)
     for star, ab in (("sun", "start"), ("arcturus", "fit")):

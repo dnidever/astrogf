@@ -119,9 +119,9 @@ def main():
         r = [rescue[q] for q in keys if q in rescue]
         g0 = [init_gf[q] for q in keys if q in init_gf]
         d0 = [init_dm[q] for q in keys if q in init_dm]
-        off = max(r) if r else (g0[0] if g0 else 0.0)
+        off = max(r + g0[:1]) if r else (g0[0] if g0 else 0.0)   # rescue boost, or the warm value if larger
         dm0 = d0[0] if d0 else 0.0
-        off = float(np.clip(off, C.GF_BOUNDS[0], C.GF_BOUNDS[1]))
+        off = float(np.clip(off, C.GF_BOUNDS[0], C.GF_RESCUE_HI if r else C.GF_BOUNDS[1]))
         # proxy at the starting value, but never below the starting list's: a family the earlier fit weakened
         # stays a candidate (otherwise it would silently return to its starting gf)
         fp = {s: np.log10(np.sum(10.0**ps[s][k])) + max(off, 0.0) for s in C.STARS}
@@ -168,6 +168,9 @@ def main():
     sig = np.where(pt == 0, C.GF_PRIOR_SIG, C.DMP_PRIOR_SIG)
     plo = np.where(pt == 0, C.GF_BOUNDS[0], C.DMP_BOUNDS[0])
     phi = np.where(pt == 0, C.GF_BOUNDS[1], C.DMP_BOUNDS[1])
+    resc = np.array([keep[f]["rescued"] for f in pf]) & (pt == 0)
+    phi[resc] = C.GF_RESCUE_HI
+    sig[resc] = C.GF_RESCUE_SIG
     if os.path.exists(C.PRIOR_OVERRIDE):            # wave(A) code sigma lo hi
         n = 0
         for l in open(C.PRIOR_OVERRIDE):

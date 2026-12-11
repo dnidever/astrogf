@@ -49,6 +49,9 @@ COLOR_GAP = 0.3                       # A: extra gap between influence intervals
 # ---------------------------------------------------------------- parameters, priors, bounds
 DGF = 0.2                             # finite-difference step, dex (gf)
 DDMP = 0.2                            # finite-difference step, dex (log gamma6)
+GF_RESCUE_HI = 3.5                    # upper gf bound for rescued families (starting gf far too low)
+GF_RESCUE_SIG = 1.5                   # their gf prior sigma: the starting (theoretical) gf is known to be wrong
+RESCUE_PROTECT = 0.15                 # A around a rescued family whose pixels the residual mask never zeroes
 GF_PRIOR_SIG = 0.5                    # soft prior on Delta log gf (no lab grade known); overridden per line
 GF_BOUNDS = (-2.0, 2.5)               # upper end well above APOGEE's +0.75: many predicted (theoretical) gfs
                                       # in the starting list are 1-2 dex too low (e.g. Fe I 16075.9, 15967.7)
