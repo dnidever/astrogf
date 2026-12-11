@@ -1,0 +1,135 @@
+"""Configuration for the astrophysical log gf / vdW damping calibration (Jacobian least squares, Sun + Arcturus).
+
+Everything tunable lives here. Site paths come from AGF_* environment variables (see below). See README.md for the method and the pipeline steps.
+"""
+import os
+
+# ---------------------------------------------------------------- paths
+# Site-specific locations come from environment variables (defaults in parentheses):
+#   AGF_ROOT     working directory for setup/, obs/, runs/, state/, diag/   (the directory of this file)
+#   AGF_SYNSPEC  synspec install with python/ (synple-derived package) and bin/ (synspec54)   (~/projects/synspec)
+#   AGF_MARCS    MARCS model atmospheres (mod_z*/ subdirectories)   (~/atmos/MARCS_v3_2016)
+#   AGF_ARCMOL   Arcturus molecular list (CN/CO/OH with the Arcturus calibration)   (~/turbo/arcturus/gfMOLarc.20.11)
+HOME = os.path.expanduser("~")
+_env = lambda k, d: os.path.expanduser(os.environ.get(k, d))
+ROOT = _env("AGF_ROOT", os.path.dirname(os.path.abspath(__file__))).rstrip("/") + "/"
+_SYN = _env("AGF_SYNSPEC", "~/projects/synspec").rstrip("/")
+SYNPY = _SYN + "/python"                                  # synple-derived python package
+SYNBIN = _SYN + "/bin"                                    # synspec54 with the ExoMol PF fix (IPFEXO=2 default)
+LD = SYNPY + "/synspec/linelists/"
+ATOMLIST = LD + "gfATO.19.11"                            # starting atomic list (offsets are relative to this)
+SETUPDIR = ROOT + "setup/"                               # families, chunks, initial parameters
+OBSDIR = ROOT + "obs/"                                   # prepared observed spectra (agf_obs.py output)
+RUNDIR = ROOT + "runs/"                                  # synthesis output per iteration
+STATEDIR = ROOT + "state/"                               # parameters per iteration (iterNN.npz)
+WORKDIR = ROOT + "work/"                                 # synspec scratch (one temp dir per run)
+
+# ---------------------------------------------------------------- wavelength range and chunks
+WMIN, WMAX = 9000.0, 18000.0          # air, A: range of lines that may be calibrated
+CHUNK = 20.0                          # nominal chunk width (A); boundaries moved into gaps between parameters
+SYNPAD = 9.0                          # synthesis padding each side of a chunk (wings of neighbours)
+FITPAD = 0.5                          # fit window = chunk +- FITPAD
+SUBLIST_PAD = 250.0                   # lines within this distance of the synthesis range go into the sub-list
+                                      # (synspec's cutoff0 for giants is 250 A)
+
+# ---------------------------------------------------------------- line families and candidate selection
+FAM_DE = 0.5                          # cm-1: lines with same species and E_low/E_up within this are one family
+FAM_DW = 2.0                          # A: (HFS / isotope components move together)
+PROXY_MIN = {"sun": -14.3, "arcturus": -14.0}  # candidate threshold on the strength proxy (agf_setup.proxy);
+                                               # rough guesses for depth ~0.003 (Sun) / ~0.01 (Arcturus), kept
+                                               # generous: iteration 0 prunes insensitive params. Check with the
+                                               # pilot (agf_solve prints sensitivity vs proxy).
+STRONG_PROXY = {"sun": -12.0, "arcturus": -12.0}  # families above this in a star that sees them get a damping param
+HALF_GF = 0.8                         # A: influence half-width of a gf perturbation beyond the family's extent
+HALF_DMP = 3.0                        # A: same for a damping perturbation (wings)
+COLOR_GAP = 0.3                       # A: extra gap between influence intervals sharing one synspec run
+
+# ---------------------------------------------------------------- parameters, priors, bounds
+DGF = 0.2                             # finite-difference step, dex (gf)
+DDMP = 0.2                            # finite-difference step, dex (log gamma6)
+GF_PRIOR_SIG = 0.5                    # soft prior on Delta log gf (no lab grade known); overridden per line
+GF_BOUNDS = (-2.0, 0.75)              # APOGEE's limits for lines without lab uncertainty
+DMP_PRIOR_SIG = 0.2                   # soft prior on Delta log gamma6 around the starting list
+DMP_BOUNDS = (-0.7, 0.7)
+PRIOR_OVERRIDE = SETUPDIR + "prior_override.txt"   # optional: wave(A) code sigma lo hi  (e.g. 2x NIST grade)
+ABU_PRIOR_SIG = 0.15                  # Arcturus per-element abundance prior (dex) around the starting value
+ABU_FIXED = [6, 7, 8]                 # C, N, O: set by molecules (Smith+13), never freed
+ABU_MIN_FAM = 5                       # free an Arcturus abundance only if >= this many active gf families
+VEL_PRIOR_SIG = 0.5                   # km/s, per-chunk velocity shift prior around the star's systemic value
+SENS_MAX_SIG = {"gf": 0.3, "dmp": 0.3}   # prune a parameter if its data-only sigma exceeds this (dex)
+RHO_TIE = 0.95                        # |correlation| above which the weaker of two parameters is frozen
+LM_DAMP = 1e-3                        # Levenberg-Marquardt damping (fraction of the diagonal)
+DEEP_CORE = 0.5                       # pixels where the model (normalized) is below this are not fit
+MASK_RESID = {"sun": 0.03, "arcturus": 0.05}   # mask |resid| above this where no parameter acts
+MAXSTEP = {"gf": 0.5, "dmp": 0.3, "abu": 0.15}   # per-iteration step limits (dex)
+
+# ---------------------------------------------------------------- stars
+# corners: (model file, weight) -- the base spectrum is the weighted sum of corner spectra (bilinear in Teff/logg);
+# JAC_CORNER: index of the corner used for the finite-difference runs (the Jacobian is approximate, the residual exact)
+_A = _env("AGF_MARCS", "~/atmos/MARCS_v3_2016").rstrip("/") + "/"
+def _marcs(t, g, z, a, pp=False):
+    geo, mt = ("p", "m0.0") if pp else ("s", "m1.0")
+    vt = "t01" if pp else "t02"
+    zs = "{:+.2f}".format(z)
+    return _A + "mod_z{}/{}{:d}_g{:+3.1f}_{}_{}_x3_z{}_a{:+.2f}_c+0.00_n+0.00_o{:+.2f}_r+0.00_s+0.00.mod".format(
+        zs, geo, t, g, mt, vt, zs, a, a)
+def _bilin(t, g, t0, t1, g0, g1, z, a, pp):
+    wt, wg = (t-t0)/(t1-t0), (g-g0)/(g1-g0)
+    return [(_marcs(t0, g0, z, a, pp), (1-wt)*(1-wg)), (_marcs(t1, g0, z, a, pp), wt*(1-wg)),
+            (_marcs(t0, g1, z, a, pp), (1-wt)*wg), (_marcs(t1, g1, z, a, pp), wt*wg)]
+
+# Arcturus abundances: start values (log eps). RA11 [X/H] on the Grevesse+2007 scale, C/N/O Smith+2013, as in the
+# earlier calibration (arcrun.py). These are only prior centres: abundances of well-sampled elements are fit.
+ARC_XH = {11: -0.41, 12: -0.15, 13: -0.18, 14: -0.19, 19: -0.32, 20: -0.41, 21: -0.29, 22: -0.28, 23: -0.32,
+          24: -0.57, 25: -0.73, 26: -0.52, 27: -0.43, 28: -0.46, 30: -0.30}
+ARC_CNO = {6: 7.96, 7: 7.64, 8: 8.64}
+
+STARS = {
+    "sun": dict(
+        corners=_bilin(5777, 4.44, 5750, 6000, 4.0, 4.5, 0.0, 0.0, True),
+        jac_corner=2,                 # 5750/4.5 has the largest weight (0.78)
+        mh=0.0, am=0.0, vmicro=1.0,   # disk-centre microturbulence: check with weak Fe I widths
+        mu1=True,                     # disk-centre specific intensity (NSO atlases are disk centre)
+        molists=[LD+"gfMOLsun.20.11"],
+        dw=-0.01,                     # synthesis step (negative: uniform in ln lambda, |dw| A at mid-chunk)
+        fwhm=4.25,                    # km/s Gaussian (macroturbulence + FTS): weak-line scan at iter 7 (all lines at iter 0: 4.5)
+        vsys=0.3,                     # km/s prior centre for the chunk velocity (grav. redshift - conv. blueshift)
+        sigma=0.002, floor=0.005,     # noise and model-error floor (normalized flux) -> pixel weight
+        fit_abund=False),
+    "arcturus": dict(
+        corners=_bilin(4286, 1.66, 4250, 4500, 1.5, 2.0, -0.5, 0.25, False),
+        jac_corner=0,                 # 4250/1.5 has the largest weight (0.58)
+        mh=-0.52, am=0.25, vmicro=1.74,
+        mu1=False,
+        molists=[_env("AGF_ARCMOL", "~/turbo/arcturus/gfMOLarc.20.11"), LD+"gfTiO.20.11", LD+"H2O-8.20.11"],
+        dw=-0.02,
+        fwhm=5.0,                     # weak-line scan at iter 7 (all lines at iter 0: 6.5, the old R2700 value)
+        vsys=0.0,                     # obs already shifted by V0 = 82.0 km/s (agf_obs.py)
+        sigma=0.005, floor=0.010,
+        fit_abund=True),
+}
+PER_ANGSTROM = True                   # weight pixels by their spacing (dense FTS sampling doesn't buy extra weight)
+REF_DLAM = 0.01                       # A: reference spacing for PER_ANGSTROM
+
+
+def abundances(star, abu_offsets=None):
+    """log eps array (99 elements) for a star; abu_offsets = {Z: dex} from the fit (Arcturus)."""
+    import sys
+    sys.path.insert(0, SYNPY)
+    import numpy as np
+    from synspec import atomic
+    sol = atomic.solar().copy()
+    ab = sol.copy()
+    s = STARS[star]
+    if star == "arcturus":
+        ab[2:] += s["mh"]
+        for z in [8, 10, 12, 14, 16, 18, 20, 22]:
+            ab[z-1] += s["am"]
+        for z, v in ARC_XH.items():
+            ab[z-1] = sol[z-1] + v
+        for z, v in ARC_CNO.items():
+            ab[z-1] = v
+    if abu_offsets:
+        for z, v in abu_offsets.items():
+            ab[int(z)-1] += v
+    return np.maximum(ab, -5.0)

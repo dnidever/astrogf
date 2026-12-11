@@ -1,0 +1,148 @@
+"""Step 1: candidate lines, families, chunks, coverage and initial parameters -> setup/ and state/iter00.npz.
+
+usage (Tempest): python agf_setup.py
+Rerun whenever obs/ changes (e.g. when more solar atlas arrives) -- before the first real iteration.
+
+Candidates: families whose strength proxy (a crude log line-to-continuum opacity ratio, see proxy()) exceeds
+PROXY_MIN in either star and that have usable atlas pixels in at least one star. The proxy only needs to be
+generous: iteration 0 measures each parameter's real sensitivity from its Jacobian and prunes the useless ones.
+"""
+import os, sys, json
+import numpy as np
+import agf_config as C
+import agf_lines as L
+
+IP = {1: 13.6, 2: 24.6, 3: 5.39, 4: 9.32, 5: 8.30, 6: 11.26, 7: 14.53, 8: 13.62, 9: 17.42, 10: 21.56, 11: 5.14,
+      12: 7.65, 13: 5.99, 14: 8.15, 15: 10.49, 16: 10.36, 17: 12.97, 18: 15.76, 19: 4.34, 20: 6.11, 21: 6.56,
+      22: 6.83, 23: 6.75, 24: 6.77, 25: 7.43, 26: 7.90, 27: 7.88, 28: 7.64, 29: 7.73, 30: 9.39, 31: 6.0, 32: 7.9,
+      37: 4.18, 38: 5.69, 39: 6.22, 40: 6.63, 56: 5.21, 57: 5.58, 58: 5.54, 60: 5.53, 63: 5.67, 66: 5.94, 70: 6.25}
+PROXY_T = {"sun": (5000.0, 1.0), "arcturus": (4286.0, 0.0)}    # (T, log Pe) of a representative line-forming layer
+
+
+def proxy(a, idx, star):
+    """log10 of a crude line/continuum opacity ratio: log gf + log(N_X/N_H) + log(ion fraction) - theta chi_low
+    + log(lambda/1 um). Partition functions and the continuum's wavelength dependence are ignored."""
+    v = a["v"][idx]
+    ab = C.abundances(star)
+    Z = np.floor(v[:, 1] + 1e-6).astype(int)
+    ion = np.round((v[:, 1] - Z) * 100).astype(int)
+    T, lpe = PROXY_T[star]
+    th = 5040.0 / T
+    lr = np.array([-0.18 + 2.5*np.log10(T) - th*IP.get(z, 8.0) - lpe for z in Z])    # log N+/N0
+    frac = np.where(ion == 0, -np.log10(1 + 10**lr), lr - np.log10(1 + 10**lr))
+    chi = np.minimum(np.abs(v[:, 3]), np.abs(v[:, 5])) / 8065.54
+    p = v[:, 2] + (ab[np.clip(Z-1, 0, 98)] - 12.0) + frac - th*chi + np.log10(v[:, 0]*10/1e4)
+    p[(ion > 1) | (Z == 1)] = -99.0
+    return p
+
+
+def coverage(obs, lo, hi, pad=0.3):
+    """fraction of usable atlas pixels in [lo-pad, hi+pad] (0 if fewer than 5 pixels)"""
+    w, ok = obs["wave"], obs["ok"]
+    i0, i1 = np.searchsorted(w, [lo - pad, hi + pad])
+    return ok[i0:i1].mean() if i1 - i0 >= 5 else 0.0
+
+
+def place_boundaries(lo_all, hi_all):
+    """chunk edges near WMIN + k*CHUNK, moved (within +-5 A) to the point least covered by influence intervals"""
+    grid = np.arange(C.WMIN - 10, C.WMAX + 10, 0.05)
+    cov = np.zeros(len(grid))
+    i0 = np.searchsorted(grid, lo_all)
+    i1 = np.searchsorted(grid, hi_all)
+    np.add.at(cov, i0, 1)
+    np.add.at(cov, np.minimum(i1, len(grid)-1), -1)
+    cov = np.cumsum(cov)
+    edges = [C.WMIN]
+    for e in np.arange(C.WMIN + C.CHUNK, C.WMAX, C.CHUNK):
+        s = (grid > e - 5) & (grid < e + 5)
+        g, c = grid[s], cov[s]
+        best = g[np.argmin(c + 1e-3*np.abs(g - e))]
+        edges.append(float(best))
+    edges.append(C.WMAX)
+    return np.array(edges)
+
+
+def main():
+    os.makedirs(C.SETUPDIR, exist_ok=True)
+    os.makedirs(C.STATEDIR, exist_ok=True)
+    a = L.read(C.ATOMLIST)
+    w = a["v"][:, 0]
+    assert np.all(np.diff(w[:-1]) >= 0), "atomic list not sorted by wavelength"
+    idx = L.sublist(a, C.WMIN - C.FAM_DW, C.WMAX + C.FAM_DW)
+    print(len(idx), "lines in range")
+    ps = {s: proxy(a, idx, s) for s in C.STARS}
+    # families over all lines in range (weak HFS components belong to the family of their strong siblings)
+    pos = {int(j): k for k, j in enumerate(idx)}
+    fams = L.families(a, idx, C.FAM_DE, C.FAM_DW)
+    print(len(fams), "families")
+    obs = {s: dict(np.load(C.OBSDIR + s + ".npz")) for s in C.STARS if os.path.exists(C.OBSDIR + s + ".npz")}
+    keep = []
+    for f in fams:
+        k = np.array([pos[int(j)] for j in f])
+        fp = {s: np.log10(np.sum(10.0**ps[s][k])) for s in C.STARS}
+        if not any(fp[s] > C.PROXY_MIN[s] for s in C.STARS):
+            continue
+        wl = a["v"][f, 0] * 10.0
+        lo, hi = wl.min(), wl.max()
+        if hi < C.WMIN or lo > C.WMAX:
+            continue
+        cv = {s: (coverage(obs[s], lo, hi) if s in obs else 0.0) for s in C.STARS}
+        vis = [s for s in C.STARS if cv[s] >= 0.3 and fp[s] > C.PROXY_MIN[s]]
+        if not vis:
+            continue
+        strong = any(fp[s] > C.STRONG_PROXY[s] for s in vis) and np.any(a["v"][f, L.GW] != 0.0)
+        keep.append(dict(idx=f, lo=lo, hi=hi, code=float(np.round(a["v"][f[0], 1], 2)),
+                         p_sun=fp["sun"], p_arc=fp["arcturus"], c_sun=cv["sun"], c_arc=cv["arcturus"],
+                         strong=bool(strong)))
+    nf = len(keep)
+    print(nf, "candidate families,", sum(k["strong"] for k in keep), "with damping parameters")
+    lo = np.array([k["lo"] for k in keep])
+    hi = np.array([k["hi"] for k in keep])
+    strong = np.array([k["strong"] for k in keep])
+    ilo = np.where(strong, lo - C.HALF_DMP, lo - C.HALF_GF)
+    ihi = np.where(strong, hi + C.HALF_DMP, hi + C.HALF_GF)
+    edges = place_boundaries(ilo, ihi)
+    cen = 0.5 * (lo + hi)
+    chunk = np.clip(np.searchsorted(edges, cen) - 1, 0, len(edges) - 2)
+    # families: flat member indices + offsets
+    flat = np.concatenate([k["idx"] for k in keep])
+    off = np.concatenate([[0], np.cumsum([len(k["idx"]) for k in keep])])
+    np.savez(C.SETUPDIR + "families.npz", flat=flat, off=off, lo=lo, hi=hi, ilo=ilo, ihi=ihi, chunk=chunk,
+             code=np.array([k["code"] for k in keep]), p_sun=np.array([k["p_sun"] for k in keep]),
+             p_arc=np.array([k["p_arc"] for k in keep]), c_sun=np.array([k["c_sun"] for k in keep]),
+             c_arc=np.array([k["c_arc"] for k in keep]), strong=strong)
+    nc = len(edges) - 1
+    flo = np.array([min(edges[c], ilo[chunk == c].min() if np.any(chunk == c) else edges[c]) for c in range(nc)])
+    fhi = np.array([max(edges[c+1], ihi[chunk == c].max() if np.any(chunk == c) else edges[c+1]) for c in range(nc)])
+    np.savez(C.SETUPDIR + "chunks.npz", c0=edges[:-1], c1=edges[1:], f0=flo - C.FITPAD, f1=fhi + C.FITPAD,
+             s0=flo - C.FITPAD - C.SYNPAD, s1=fhi + C.FITPAD + C.SYNPAD, nfam=np.bincount(chunk, minlength=nc))
+    # parameters: one gf per family, one damping per strong family
+    pf = np.concatenate([np.arange(nf), np.where(strong)[0]])
+    pt = np.concatenate([np.zeros(nf, int), np.ones(strong.sum(), int)])
+    sig = np.where(pt == 0, C.GF_PRIOR_SIG, C.DMP_PRIOR_SIG)
+    plo = np.where(pt == 0, C.GF_BOUNDS[0], C.DMP_BOUNDS[0])
+    phi = np.where(pt == 0, C.GF_BOUNDS[1], C.DMP_BOUNDS[1])
+    if os.path.exists(C.PRIOR_OVERRIDE):            # wave(A) code sigma lo hi
+        n = 0
+        for l in open(C.PRIOR_OVERRIDE):
+            if l.startswith("#") or not l.strip():
+                continue
+            wv, cd, s_, l_, h_ = map(float, l.split()[:5])
+            m = np.where((pt == 0) & (np.abs(cen[pf] - wv) < 0.05) &
+                         (np.abs(np.array([k["code"] for k in keep])[pf] - cd) < 0.005))[0]
+            sig[m], plo[m], phi[m] = s_, l_, h_
+            n += len(m)
+        print(n, "gf priors overridden")
+    zs = np.array(sorted(set(int(np.floor(k["code"] + 1e-6)) for k in keep)))
+    np.savez(C.STATEDIR + "iter00.npz", p_fam=pf, p_type=pt, p_val=np.zeros(len(pf)), p_sig=sig, p_lo=plo,
+             p_hi=phi, p_active=np.ones(len(pf), bool), abu_z=zs, abu_val=np.zeros(len(zs)),
+             abu_free=np.zeros(len(zs), bool), vel_sun=np.full(nc, C.STARS["sun"]["vsys"]),
+             vel_arcturus=np.full(nc, C.STARS["arcturus"]["vsys"]), iteration=0, jac_iter=-1, pruned=False)
+    json.dump(dict(nfam=nf, nchunk=nc, nparam=len(pf), edges=[float(e) for e in edges]),
+              open(C.SETUPDIR + "summary.json", "w"), indent=1)
+    print(nc, "chunks;", len(pf), "parameters;", "families per chunk: median", int(np.median(np.bincount(chunk))),
+          "max", int(np.bincount(chunk).max()))
+
+
+if __name__ == "__main__":
+    main()

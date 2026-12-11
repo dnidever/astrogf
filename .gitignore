@@ -1,0 +1,17 @@
+# generated data: rebuild with the pipeline (see DATA.md), never commit
+obs/
+setup/*.npz
+setup/summary.json
+runs/
+state/
+work/
+logs/
+lists/
+diag/
+old_test/
+test/
+*.11
+*.00
+__pycache__/
+*.pyc
+.DS_Store

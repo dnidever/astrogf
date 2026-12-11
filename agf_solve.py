@@ -1,0 +1,448 @@
+"""Step 3: Gauss-Newton update from one iteration's synthesis -> state/iter{N+1}.npz and diag/iterNN_*.txt
+
+usage: python agf_solve.py ITER [--no-prune] [--broadening sun|arcturus] [--chunks I0:I1]
+
+Model of an observed pixel (star s, chunk c):  M = (a0 + a1 x) * [G_s * B](lambda / (1 + v/c))
+  B   = sum_k w_k base_k                (corner-interpolated synthesis, current parameters)
+  G_s = Gaussian broadening (STARS fwhm)
+  dM/dtheta_p = (a0 + a1 x) * [G_s * R_p](...),  R_p = (run - base_jac) / delta on p's influence interval
+  dM/dA_X (Arcturus abundance of element X) ~ sum of the gf responses of X's active families (line opacity
+          ~ N_X gf for trace species; the small effect on electrons/continuum is ignored)
+Local parameters per chunk: gf / damping offsets of its families, and per star (v, a0, a1). Global: the free
+Arcturus abundances. Solved with the Schur complement: global step from sum_c (A_gg - A_gl A_ll^-1 A_lg), then
+each chunk's local step. Priors: Gaussian on every line parameter (centre 0 = starting list), velocity, abundance;
+hard bounds by an active-set re-solve; per-iteration step limits (MAXSTEP).
+Pruning (first iteration with a Jacobian): parameters whose data-only sigma exceeds SENS_MAX_SIG are frozen,
+then of any pair with |rho| > RHO_TIE the less constrained one is frozen.
+"""
+import os, sys, argparse
+import numpy as np
+import agf_config as C
+
+CL = 299792.458
+
+
+def load_state(it):
+    return dict(np.load(C.STATEDIR + "iter{:02d}.npz".format(it)))
+
+
+class Data:
+    def __init__(self):
+        self.fam = dict(np.load(C.SETUPDIR + "families.npz"))
+        self.ch = dict(np.load(C.SETUPDIR + "chunks.npz"))
+        self.obs = {s: dict(np.load(C.OBSDIR + s + ".npz")) for s in C.STARS
+                    if os.path.exists(C.OBSDIR + s + ".npz")}
+
+
+def kernel(fwhm, dlnl):
+    s = fwhm / CL / 2.3548 / dlnl
+    x = np.arange(-int(5*s) - 1, int(5*s) + 2)
+    k = np.exp(-0.5 * (x / s) ** 2)
+    return k / k.sum()
+
+
+def conv(y, k):
+    n = len(k) // 2
+    yp = np.concatenate([np.full(n, y[0]), y, np.full(n, y[-1])])
+    return np.convolve(yp, k, "valid")
+
+
+def responses(it, st, c, star, run):
+    """{pid: (i0, i1, values)} on the synthesis grid: from this iteration's runs, else the cached Jacobian"""
+    cache = C.RUNDIR + "iter{:02d}/jac_{}_c{:04d}.npz".format(it, star, c)
+    fam = DATA.fam
+    if not bool(run["base_only"]):
+        wave = run["wave"]
+        bj = run["base"][int(run["jac_corner"])].astype(float)
+        R = {}
+        for r in range(len(run["runs"])):
+            d = (run["runs"][r] - bj) / run["run_delta"][r]
+            for p in run["run_flat"][run["run_off"][r]:run["run_off"][r+1]]:
+                f = st["p_fam"][p]
+                i0, i1 = np.searchsorted(wave, [fam["ilo"][f], fam["ihi"][f]])
+                R[int(p)] = (i0, i1, d[i0:i1].astype(np.float32))
+        pid = np.array(sorted(R), int)
+        if DRY or os.path.exists(cache):
+            return R
+        np.savez(cache, pid=pid, i0=[R[p][0] for p in pid], i1=[R[p][1] for p in pid],
+                 val=np.concatenate([R[p][2] for p in pid]) if len(pid) else np.zeros(0, np.float32))
+        return R
+    jf = C.RUNDIR + "iter{:02d}/jac_{}_c{:04d}.npz".format(int(st["jac_iter"]), star, c)
+    z = np.load(jf)
+    R, o = {}, 0
+    for p, i0, i1 in zip(z["pid"], z["i0"], z["i1"]):
+        R[int(p)] = (int(i0), int(i1), z["val"][o:o + i1 - i0]); o += i1 - i0
+    return R
+
+
+def obs_window(star, f0, f1):
+    o = DATA.obs[star]
+    i0, i1 = np.searchsorted(o["wave"], [f0, f1])
+    w, f, ok = o["wave"][i0:i1], o["flux"][i0:i1].astype(float), o["ok"][i0:i1]
+    wt = np.full(len(w), 1.0 / (C.STARS[star]["sigma"]**2 + C.STARS[star]["floor"]**2))
+    if C.PER_ANGSTROM and len(w) > 2:
+        wt *= np.clip(np.gradient(w), 0, 5*C.REF_DLAM) / C.REF_DLAM
+    return w[ok], f[ok], wt[ok]
+
+
+def star_block(it, st, c, star, pids_all, zlist, fwhm=None):
+    """Per-star pieces for chunk c. Returns dict with J (npix x [pids_all + 3 nuisance]), Jg (npix x len(zlist)),
+    r, wt, v0 or None if no data."""
+    rf = C.RUNDIR + "iter{:02d}/{}_c{:04d}.npz".format(it, star, c)
+    if not os.path.exists(rf) or star not in DATA.obs:
+        return None
+    run = np.load(rf)
+    s = C.STARS[star]
+    wave = run["wave"]
+    wts = np.array([w for _, w in s["corners"]])
+    B = np.tensordot(wts, run["base"].astype(float), 1)
+    ow, of, owt = obs_window(star, DATA.ch["f0"][c], DATA.ch["f1"][c])
+    if len(ow) < 20:
+        return None
+    k = kernel(fwhm or s["fwhm"], np.log(wave[1] / wave[0]))
+    Bb = conv(B, k)
+    dB = np.gradient(Bb, wave)
+    R = responses(it, st, c, star, run)
+    x = (ow - ow.mean()) / max(np.ptp(ow) / 2, 1e-6)
+    v = float(st["vel_" + star][c])
+    # pixels no parameter can explain get zero weight (as APOGEE masked bad / unidentified / molecular-misfit
+    # regions): |resid| > MASK_RESID and the largest single-parameter response there (per dex, broadened) is too
+    # small to produce half of the residual with a 1 dex change. Decided after two nuisance passes.
+    env = np.zeros(len(wave))
+    for p in pids_all:
+        if p in R:
+            i0, i1, val = R[p]
+            env[i0:i1] = np.maximum(env[i0:i1], np.abs(val))
+    env = conv(env, k)
+    # very deep cores (NLTE / chromosphere / 3D, e.g. Sr II 10327) are not fit: strong lines count by their wings
+    owt0 = np.where(np.interp(ow / (1 + v / CL), wave, Bb) < C.DEEP_CORE, 0.0, owt)
+    owt = owt0.copy()
+    # nuisance-only fit (velocity, linear continuum) with line parameters fixed
+    for it_n in range(5):
+        if it_n == 2:
+            rr = np.abs(of - cont * np.interp(ow / (1 + v / CL), wave, Bb))
+            bad = (rr > C.MASK_RESID[star]) & (np.interp(ow / (1 + v / CL), wave, env) < 0.5 * rr)
+            owt = np.where(bad, 0.0, owt0)
+        lm = ow / (1 + v / CL)
+        m = np.interp(lm, wave, Bb)
+        A = np.vstack([m, x * m]).T
+        cf = np.linalg.lstsq(A * np.sqrt(owt)[:, None], of * np.sqrt(owt), rcond=None)[0]
+        cont = cf[0] + cf[1] * x
+        dv = -cont * np.interp(lm, wave, dB) * lm / CL
+        res = of - cont * m
+        num = np.sum(owt * dv * res) - (v - s["vsys"]) / C.VEL_PRIOR_SIG**2
+        den = np.sum(owt * dv * dv) + 1 / C.VEL_PRIOR_SIG**2
+        v += float(np.clip(num / den, -1.0, 1.0))
+    lm = ow / (1 + v / CL)
+    m = np.interp(lm, wave, Bb)
+    A = np.vstack([m, x * m]).T
+    cf = np.linalg.lstsq(A * np.sqrt(owt)[:, None], of * np.sqrt(owt), rcond=None)[0]
+    cont = cf[0] + cf[1] * x
+    r = of - cont * m
+    J = np.zeros((len(ow), len(pids_all) + 3))
+    for j, p in enumerate(pids_all):
+        if p not in R:
+            continue
+        i0, i1, val = R[p]
+        full = np.zeros(len(wave)); full[i0:i1] = val
+        J[:, j] = cont * np.interp(lm, wave, conv(full, k))
+    J[:, -3] = -cont * np.interp(lm, wave, dB) * lm / CL     # velocity (km/s)
+    J[:, -2] = m                                               # a0
+    J[:, -1] = x * m                                           # a1
+    Jg = np.zeros((len(ow), len(zlist)))
+    if s["fit_abund"]:
+        Z = np.floor(DATA.fam["code"][st["p_fam"][pids_all]] + 1e-6).astype(int)
+        gfm = st["p_type"][pids_all] == 0
+        for iz, z in enumerate(zlist):
+            sel = np.where(gfm & (Z == z) & np.isin(pids_all, list(R)))[0]
+            if len(sel):
+                Jg[:, iz] = J[:, sel].sum(axis=1)
+    return dict(J=J, Jg=Jg, r=r, wt=owt, v=v, nmask=int((owt == 0).sum()), have=np.array([p in R for p in pids_all]), npix=len(ow), w=ow, f=of)
+
+
+def chunk_system(it, st, c, zlist, prune):
+    """Normal-equation pieces of chunk c (local = line params + 3 nuisance per star)."""
+    pids = np.where(st["p_active"] & (DATA.fam["chunk"][st["p_fam"]] == c))[0]
+    blocks = {s: star_block(it, st, c, s, pids, zlist) for s in C.STARS}
+    blocks = {s: b for s, b in blocks.items() if b is not None}
+    if not blocks or len(pids) == 0:
+        return None
+    nl = len(pids)
+    stars = list(blocks)
+    n = nl + 3 * len(stars)
+    ng = len(zlist)
+
+    def assemble(keep):
+        A = np.zeros((n, n)); Ag = np.zeros((n, ng)); Agg = np.zeros((ng, ng)); b = np.zeros(n); bg = np.zeros(ng)
+        for k, s in enumerate(stars):
+            B = blocks[s]
+            Jl = np.zeros((B["npix"], n))
+            Jl[:, np.where(keep)[0]] = B["J"][:, :nl][:, keep]
+            Jl[:, nl + 3*k:nl + 3*k + 3] = B["J"][:, -3:]
+            Jw = Jl * B["wt"][:, None]
+            A += Jl.T @ Jw; Ag += Jw.T @ B["Jg"]; Agg += B["Jg"].T @ (B["Jg"] * B["wt"][:, None])
+            b += Jw.T @ B["r"]; bg += B["Jg"].T @ (B["wt"] * B["r"])
+        return A, Ag, Agg, b, bg
+
+    keep = np.ones(nl, bool)
+    A, Ag, Agg, b, bg = assemble(keep)
+    F = np.diag(A)[:nl].copy()
+    sig_data = np.where(F > 0, 1 / np.sqrt(np.maximum(F, 1e-300)), np.inf)
+    frozen = np.zeros(nl, bool)
+    if prune:
+        smax = np.array([C.SENS_MAX_SIG["gf" if t == 0 else "dmp"] for t in st["p_type"][pids]])
+        frozen |= sig_data > smax
+        # strongly correlated pairs: freeze the weaker
+        while True:
+            kk = np.where(~frozen)[0]
+            if len(kk) < 2:
+                break
+            Fm = A[np.ix_(kk, kk)] + np.diag(1e-6 * np.diag(A)[kk] + 1e-12)
+            Cv = np.linalg.pinv(Fm)
+            d = np.sqrt(np.abs(np.diag(Cv)))
+            rho = Cv / np.outer(d, d)
+            np.fill_diagonal(rho, 0)
+            i, j = np.unravel_index(np.argmax(np.abs(rho)), rho.shape)
+            if abs(rho[i, j]) < C.RHO_TIE:
+                break
+            frozen[kk[i] if F[kk[i]] < F[kk[j]] else kk[j]] = True
+        keep = ~frozen
+        A, Ag, Agg, b, bg = assemble(keep)
+    # priors (line params centred on 0, velocity on vsys) and drop frozen rows
+    val = st["p_val"][pids]
+    for j in range(nl):
+        if keep[j]:
+            w = 1 / st["p_sig"][pids[j]]**2
+            A[j, j] += w; b[j] -= val[j] * w
+    for k, s in enumerate(stars):
+        j = nl + 3*k
+        A[j, j] += 1 / C.VEL_PRIOR_SIG**2
+        b[j] -= (blocks[s]["v"] - C.STARS[s]["vsys"]) / C.VEL_PRIOR_SIG**2
+    idx = np.concatenate([np.where(keep)[0], nl + np.arange(3 * len(stars))])
+    A, Ag, b = A[np.ix_(idx, idx)], Ag[idx], b[idx]
+    A[np.diag_indices_from(A)] *= (1 + C.LM_DAMP)
+    chi2 = {s: float(np.sum(blocks[s]["wt"] * blocks[s]["r"]**2)) for s in stars}
+    npx = {s: int((blocks[s]["wt"] > 0).sum()) for s in stars}
+    out = dict(c=c, pids=pids, keep=keep, frozen=frozen, sig_data=sig_data, A=A, Ag=Ag, Agg=Agg, b=b, bg=bg,
+               stars=stars, vel={s: blocks[s]["v"] for s in stars}, chi2=chi2, npix=npx,
+               have={s: blocks[s]["have"] for s in stars})
+    if DUMP:
+        out["blocks"] = blocks
+    return out
+
+
+def solve_local(S, dg, st):
+    """local step with step limits and bounds (active set); returns full local step vector"""
+    A, b = S["A"], S["b"] - S["Ag"] @ dg
+    kp = S["pids"][S["keep"]]
+    nl = len(kp)
+    val = st["p_val"][kp]
+    lim = np.array([C.MAXSTEP["gf" if t == 0 else "dmp"] for t in st["p_type"][kp]])
+    if "p_trust" in st:
+        lim = np.minimum(lim, st["p_trust"][kp])
+    lo = np.maximum(st["p_lo"][kp] - val, -lim)
+    hi = np.minimum(st["p_hi"][kp] - val, lim)
+    fixed = np.zeros(len(b), bool)
+    x = np.zeros(len(b))
+    for _ in range(6):
+        fr = ~fixed
+        rhs = b[fr] - A[np.ix_(fr, fixed)] @ x[fixed]
+        x[fr] = np.linalg.solve(A[np.ix_(fr, fr)], rhs)
+        xl = x[:nl]
+        bad = (~fixed[:nl]) & ((xl < lo) | (xl > hi))
+        if not bad.any():
+            break
+        x[:nl] = np.clip(xl, lo, hi)
+        fixed[:nl] |= bad
+    return x
+
+
+def broadening(it, star, grid):
+    st = load_state(it)
+    tot = np.zeros(len(grid))
+    for c in range(len(DATA.ch["c0"])):
+        pids = np.where(st["p_active"] & (DATA.fam["chunk"][st["p_fam"]] == c))[0]
+        for i, fw in enumerate(grid):
+            B = star_block(it, st, c, star, pids, [], fwhm=fw)
+            if B is not None:
+                # weak lines only: away (> 1.5 A) from strong families, and model depth < 0.3, so that damping
+                # (degenerate with broadening in strong lines) does not drive the width
+                sc = 0.5 * (DATA.fam["lo"] + DATA.fam["hi"])[DATA.fam["strong"]]
+                sc = sc[(sc > B["w"][0] - 5) & (sc < B["w"][-1] + 5)]
+                far = np.ones(len(B["w"]), bool) if len(sc) == 0 else \
+                    np.min(np.abs(B["w"][:, None] - sc[None, :]), axis=1) > 1.5
+                use = far & ((B["f"] - B["r"]) > 0.7)
+                tot[i] += np.sum((B["wt"] * B["r"]**2)[use])
+    for fw, t in zip(grid, tot):
+        print("{} fwhm {:5.2f} km/s  chi2 {:.6g}".format(star, fw, t))
+    print("best", grid[np.argmin(tot)])
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("iter", type=int)
+    ap.add_argument("--no-prune", action="store_true")
+    ap.add_argument("--broadening", default=None)
+    ap.add_argument("--chunks", default=None)
+    ap.add_argument("--dump", action="store_true", help="save obs / model / predicted model per chunk to diag/")
+    ap.add_argument("--dry", action="store_true", help="diagnostics only: write no state, cache or diag tables")
+    arg = ap.parse_args()
+    it = arg.iter
+    global DUMP, DRY
+    DUMP, DRY = arg.dump, arg.dry
+    if arg.broadening:
+        broadening(it, arg.broadening, np.arange(1.0, 9.01, 0.5) if arg.broadening == "arcturus"
+                   else np.arange(0.5, 5.01, 0.25))
+        return
+    st = load_state(it)
+    first_jac = not bool(st["pruned"]) and not arg.no_prune
+    zlist = [int(z) for z in st["abu_z"]] if C.STARS["arcturus"]["fit_abund"] else []
+    nc = len(DATA.ch["c0"])
+    c0, c1 = (0, nc) if arg.chunks is None else map(int, arg.chunks.split(":"))
+    systems = []
+    for c in range(c0, c1):
+        S = chunk_system(it, st, c, zlist, first_jac)
+        if S is not None:
+            systems.append(S)
+    print(len(systems), "chunks with data", flush=True)
+    new = {k: (v.copy() if isinstance(v, np.ndarray) else v) for k, v in st.items()}
+    # pruning bookkeeping and free abundances
+    for S in systems:
+        new["p_active"][S["pids"][S["frozen"]]] = False
+    Zp = np.floor(DATA.fam["code"][st["p_fam"]] + 1e-6).astype(int)
+    if zlist:
+        cnt = []
+        for z in zlist:
+            n = 0
+            for S in systems:
+                if "arcturus" in S["have"]:
+                    m = S["keep"] & S["have"]["arcturus"] & (Zp[S["pids"]] == z) & (st["p_type"][S["pids"]] == 0)
+                    n += int(m.sum())
+            cnt.append(n)
+        free = (np.array(cnt) >= C.ABU_MIN_FAM) & ~np.isin(zlist, C.ABU_FIXED)
+        new["abu_free"] = free
+    else:
+        free = np.zeros(0, bool)
+    fz = np.where(free)[0]
+    # global (abundance) step via Schur complement
+    dg = np.zeros(len(zlist))
+    if len(fz):
+        Sg = np.zeros((len(fz), len(fz))); sg = np.zeros(len(fz))
+        for S in systems:
+            Ag = S["Ag"][:, fz]
+            X = np.linalg.solve(S["A"], np.column_stack([Ag, S["b"]]))
+            Sg += S["Agg"][np.ix_(fz, fz)] - Ag.T @ X[:, :-1]
+            sg += S["bg"][fz] - Ag.T @ X[:, -1]
+        Sg += np.eye(len(fz)) / C.ABU_PRIOR_SIG**2
+        sg -= st["abu_val"][fz] / C.ABU_PRIOR_SIG**2
+        d = np.clip(np.linalg.solve(Sg, sg), -C.MAXSTEP["abu"], C.MAXSTEP["abu"])
+        dg[fz] = d
+        new["abu_val"] = st["abu_val"] + dg
+        cov = np.linalg.inv(Sg)
+    os.makedirs(C.ROOT + "diag", exist_ok=True)
+    sfx = "_dry" if DRY else ""
+    fc = open(C.ROOT + "diag/iter{:02d}_chunks{}.txt".format(it, sfx), "w")
+    fp = open(C.ROOT + "diag/iter{:02d}_params{}.txt".format(it, sfx), "w")
+    fc.write("# chunk c0 c1 nparam nfrozen " + " ".join("chi2nu_{0} npix_{0} v_{0}".format(s) for s in C.STARS) + "\n")
+    fp.write("# pid fam centre code type value step sig_data active\n")
+    tot = {s: [0.0, 0] for s in C.STARS}
+    for S in systems:
+        c = S["c"]
+        dgl = dg if len(dg) else np.zeros(0)
+        x = solve_local(S, dgl, st)
+        kp = S["pids"][S["keep"]]
+        nl = len(kp)
+        new["p_val"][kp] = st["p_val"][kp] + x[:nl]
+        for k, s in enumerate(S["stars"]):
+            new["vel_" + s][c] = S["vel"][s] + x[nl + 3*k]
+            tot[s][0] += S["chi2"][s]; tot[s][1] += S["npix"][s]
+        step = dict(zip(kp, x[:nl]))
+        if DUMP:
+            dd = {}
+            for k, s in enumerate(S["stars"]):
+                B = S["blocks"][s]
+                xl = np.zeros(B["J"].shape[1])
+                xl[:len(S["pids"])][S["keep"]] = x[:nl]
+                xl[-3:] = x[nl + 3*k:nl + 3*k + 3]
+                pred = (B["f"] - B["r"]) + B["J"] @ xl + (B["Jg"][:, fz] @ dg[fz] if len(fz) else 0.0)
+                dd.update({s + "_w": B["w"], s + "_f": B["f"], s + "_m": B["f"] - B["r"], s + "_p": pred})
+            cen = 0.5 * (DATA.fam["lo"][st["p_fam"][S["pids"]]] + DATA.fam["hi"][st["p_fam"][S["pids"]]])
+            np.savez(C.ROOT + "diag/iter{:02d}_dump_c{:04d}.npz".format(it, c), cen=cen, typ=st["p_type"][S["pids"]],
+                     code=DATA.fam["code"][st["p_fam"][S["pids"]]], step=np.array([step.get(p, 0.0) for p in S["pids"]]),
+                     keep=S["keep"], **dd)
+        for j, p in enumerate(S["pids"]):
+            f = st["p_fam"][p]
+            fp.write("{} {} {:.3f} {:.2f} {} {:+.3f} {:+.3f} {:.3f} {}\n".format(
+                p, f, 0.5*(DATA.fam["lo"][f] + DATA.fam["hi"][f]), DATA.fam["code"][f],
+                "gf" if st["p_type"][p] == 0 else "dmp", new["p_val"][p], step.get(p, 0.0), S["sig_data"][j],
+                int(new["p_active"][p])))
+        fc.write("{} {:.2f} {:.2f} {} {} ".format(c, DATA.ch["c0"][c], DATA.ch["c1"][c], len(S["pids"]),
+                                                  int(S["frozen"].sum())))
+        fc.write(" ".join("{:.3f} {} {:+.3f}".format(S["chi2"][s] / S["npix"][s], S["npix"][s], S["vel"][s])
+                          if s in S["chi2"] else "nan 0 nan" for s in C.STARS) + "\n")
+    fc.close(); fp.close()
+    for s, (ch2, n) in tot.items():
+        if n:
+            print("{:9s} chi2/npix (before step) {:.4f}  ~rms {:.4f}  npix {}".format(
+                s, ch2 / n, np.sqrt(ch2 / n / (1 / (C.STARS[s]["sigma"]**2 + C.STARS[s]["floor"]**2))), n))
+    if len(fz):
+        print("Arcturus abundances (offset from start, sigma):")
+        for k, i in enumerate(fz):
+            print("  Z={:2d} {:+.3f} (+-{:.3f}) step {:+.3f}".format(zlist[i], new["abu_val"][i],
+                                                                     np.sqrt(cov[k, k]), dg[i]))
+    if first_jac:
+        new["pruned"] = True
+        a0 = st["p_active"].sum(); a1 = new["p_active"].sum()
+        print("pruned {} of {} parameters -> {} active".format(a0 - a1, a0, a1))
+        # sensitivity vs proxy, to tune PROXY_MIN
+        with open(C.ROOT + "diag/iter{:02d}_proxy.txt".format(it), "w") as f:
+            for s, key in (("sun", "p_sun"), ("arcturus", "p_arc")):
+                pr = DATA.fam[key][st["p_fam"]]
+                for lo in np.arange(-16, -8, 0.5):
+                    m = (pr >= lo) & (pr < lo + 0.5) & (st["p_type"] == 0) & st["p_active"]
+                    if m.sum():
+                        f.write("{} proxy {:+.1f} n {:5d} kept {:.2f}\n".format(s, lo, m.sum(),
+                                                                               new["p_active"][m].mean()))
+    # a family whose gf is pinned at a bound is not described by this line (missing / misidentified opacity):
+    # its damping must not absorb the rest -> reset damping to the starting value and freeze it
+    atb = (new["p_type"] == 0) & new["p_active"] & ((new["p_val"] >= new["p_hi"] - 1e-3) |
+                                                     (new["p_val"] <= new["p_lo"] + 1e-3))
+    dm = (new["p_type"] == 1) & np.isin(new["p_fam"], new["p_fam"][atb]) & new["p_active"]
+    new["p_val"][dm] = 0.0
+    new["p_active"][dm] = False
+    if dm.any():
+        print("froze {} damping parameters whose family gf is at a bound ({} gf at bounds)".format(int(dm.sum()),
+                                                                                           int(atb.sum())))
+    # per-parameter trust: halve when a step reverses sign (oscillation), grow back when steps keep direction
+    steps = new["p_val"] - st["p_val"]
+    mx = np.where(st["p_type"] == 0, C.MAXSTEP["gf"], C.MAXSTEP["dmp"])
+    trust = st["p_trust"].copy() if "p_trust" in st else mx.copy()
+    prev = st["p_step"] if "p_step" in st else np.zeros_like(steps)
+    flip = (np.sign(steps) * np.sign(prev) < 0) & (np.abs(steps) > 0.02)
+    hit = np.abs(steps) >= 0.9 * trust                   # grow only when the limit actually bound
+    trust = np.where(flip, 0.5 * trust, np.where(hit, np.minimum(1.5 * trust, mx), trust))
+    trust = np.maximum(trust, 0.01)
+    new["p_trust"], new["p_step"] = trust, steps
+    print("trust: {} steps reversed sign; median trust gf {:.3f} dmp {:.3f}".format(
+        int(flip.sum()), np.median(trust[st["p_type"] == 0]), np.median(trust[st["p_type"] == 1])))
+    new["iteration"] = it + 1
+    if os.path.exists(C.RUNDIR + "iter{:02d}/".format(it)) and any(
+            not bool(np.load(C.RUNDIR + "iter{:02d}/{}_c{:04d}.npz".format(it, s, S["c"]))["base_only"])
+            for S in systems[:1] for s in S["stars"]):
+        new["jac_iter"] = it
+    if DRY:
+        print("dry run: no state written")
+        return
+    np.savez(C.STATEDIR + "iter{:02d}.npz".format(it + 1), **new)
+    m = new["p_active"]
+    print("wrote state iter{:02d}: active {} (gf {}, dmp {}); median |dgf| {:.3f}, |ddmp| {:.3f}".format(
+        it + 1, m.sum(), (m & (new["p_type"] == 0)).sum(), (m & (new["p_type"] == 1)).sum(),
+        np.median(np.abs(new["p_val"][m & (new["p_type"] == 0)])) if m.any() else 0,
+        np.median(np.abs(new["p_val"][m & (new["p_type"] == 1)])) if (m & (new["p_type"] == 1)).any() else 0))
+
+
+DATA = Data()
+DUMP = False
+DRY = False
+if __name__ == "__main__":
+    main()
