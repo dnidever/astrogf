@@ -308,9 +308,10 @@ def plot(arg):
     ch = load_chunks()
     have = available()
     names = arg.lists.split(",")
-    cols = {"start": "0.55", "final": "C8", "fit2": "C1", "fit3": "C3", "dr17": "C0"}
+    cols = {"start": "0.55", "final": "C8", "fit2": "C1", "fit3": "C4", "fit4": "C3", "dr17": "C0"}
     labs = {"start": "starting list", "final": "fit 1", "fit2": "fit 2 (+rescue, +DR17 lines)",
-            "fit3": "fit 3 (rescued lines protected)", "dr17": "APOGEE DR17"}
+            "fit3": "fit 3 (rescued lines protected)",
+            "fit4": "fit 4 (unconfirmed rescues dropped)", "dr17": "APOGEE DR17"}
     c = int(np.searchsorted(ch["c0"], 0.5 * (arg.w0 + arg.w1)) - 1)
     fig, ax = plt.subplots(4, 1, figsize=(13, 9.5 if arg.changes else 8.5), sharex=True,
                            gridspec_kw=dict(height_ratios=[3, 1.2, 3, 1.2]))
