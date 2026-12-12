@@ -117,7 +117,8 @@ STARS = {
         mu1=False,
         molists=[_env("AGF_ARCMOL", "~/turbo/arcturus/gfMOLarc.20.11"), LD+"gfTiO.20.11", LD+"H2O-8.20.11"],
         dw=-0.02,
-        fwhm=5.0,                     # weak-line scan at iter 7 (all lines at iter 0: 6.5)
+        fwhm=6.0,                     # Gaussian fits to 300 isolated lines (agf_linewidth.py, fit5p2 iter 4): 5.9, 6.1 after
+                                      # the method's bias; the weak-line chi2 scan (5.0) is degenerate with line depth
         vsys=0.0,                     # obs already shifted by V0 = 82.0 km/s (agf_obs.py)
         sigma=0.005, floor=0.010,
         fit_abund=True, xh=ARC_XH, cno=ARC_CNO,
@@ -130,9 +131,11 @@ STARS = {
         mu1=False,
         molists=[_env("AGF_ARCMOL", "~/turbo/arcturus/gfMOLarc.20.11"), LD+"gfTiO.20.11", LD+"H2O-8.20.11"],
         dw=-0.02,
-        fwhm=8.0,                     # 6 km/s instrumental + macroturbulence: guess. The weak-line scan is not usable at iter 0 (too few unblended weak lines; best at the 1 km/s grid edge)
+        fwhm=8.0,                     # Gaussian fits to 165 isolated lines (agf_linewidth.py, fit5p2 iter 4): 7.3, 8.2 after the
+                                      # method's bias, same for weak and strong lines (the chi2 scan is degenerate with depth)
         vsys=0.0,                     # obs in the rest frame (CCF against Arcturus)
-        sigma=0.0, floor=0.010,       # sigma 0: per-pixel noise from the obs file
+        sigma=0.0, floor=0.020,       # sigma 0: per-pixel noise from the obs file. Floor 2% (was 1%): the model needs ~+0.3 dex
+                                      # in every element (atmosphere?), so Aldebaran is down-weighted until that is understood
         fit_abund=True, xh={}, cno=ALD_CNO,
         proxy_t=(3927.0, -0.2), proxy_min=-14.0, strong_proxy=-12.0, mask_resid=0.05,
         feat=(0.03, 0.10, 0.01)),
