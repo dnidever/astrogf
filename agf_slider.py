@@ -34,6 +34,8 @@ button:hover{background:#f0f0f0}button.on{background:var(--acc);color:#fff;borde
 canvas{display:block;width:100%;background:#fff;border:1px solid var(--line);margin-bottom:6px;cursor:crosshair}
 .mut{color:var(--mut)}.small{font-size:12px}
 .sec{padding:8px 10px;border-bottom:1px solid var(--line)}.sec h3{margin:0 0 6px;font-size:13px}
+.tog{cursor:pointer;user-select:none}.tog:hover{color:var(--acc)}
+.abst{margin:6px 0 2px;font-weight:600}
 .prow{padding:5px 10px;border-bottom:1px solid #f0f0f2}.prow.sel{background:#eef5ff}.prow.chg .pv{color:var(--chg);font-weight:600}
 .plab{display:flex;justify-content:space-between;gap:6px;cursor:pointer}.plab b{font-weight:600}
 .pctl{display:grid;grid-template-columns:minmax(0,1fr) 62px 26px;gap:6px;align-items:center}
@@ -55,7 +57,7 @@ textarea{width:100%;height:120px;font:11px ui-monospace,monospace}
 Drag across a plot to zoom, double-click to reset. Ticks: blue gf, red damping, orange = changed; faint = the fit computed no derivative of that line for this star (it was judged too weak or not covered there), so moving it shows nothing in that panel. Approximation from the fit's
 Jacobian (response per dex from a +0.2 dex step): trust it to a few tenths of a dex; check bigger moves with <code>agf_try.py</code>.</p>
 <textarea id="out" style="display:none" readonly></textarea></div>
-<div id="side"><div class="sec"><h3>Abundances (fitted stars; offset from start, dex)</h3><div id="abund" class="small"></div></div>
+<div id="side"><div class="sec"><h3 id="abh" class="tog">▸ Abundances <span id="abn" class="mut small"></span></h3><div id="abbox" style="display:none"><label class="small mut"><input type="checkbox" id="abonly" checked> only elements with lines in this chunk</label><div class="small mut">offset from the start, dex</div><div id="abund" class="small"></div></div></div>
 <div class="sec"><h3>Lines of this chunk</h3><div class="small mut">value = Δ log gf (or Δ log γ6) from the starting list; the fit's value is the start of the slider</div></div>
 <div id="params"></div></div></div>
 <!--INLINE-->
@@ -172,15 +174,25 @@ function plist() {
   });
 }
 function mark() { document.querySelectorAll('.prow').forEach(r => r.classList.toggle('sel', +r.dataset.j === sel)); }
+let abOpen = false;
+function abCount() { const n = META.abund.filter(a => { const k = a.star + ':' + a.z; return achg[k] !== undefined && Math.abs(achg[k] - a.val) > 1e-6; }).length;
+  document.getElementById('abn').textContent = `(${META.abund.length} sliders${n ? ', ' + n + ' changed' : ''})`; }
 function alist() {
-  const el = document.getElementById('abund');
+  const el = document.getElementById('abund'); abCount();
   if (!META.abund.length) { el.innerHTML = '<span class="mut">none</span>'; return; }
-  el.innerHTML = META.abund.map((a, i) => { const key = a.star + ':' + a.z, v = achg[key] !== undefined ? achg[key] : a.val;
-    return `<div class="pctl" data-i="${i}" title="${esc(a.star)} ${esc(a.sym)}"><span><span style="color:${SC[a.star]}">${esc(a.star)}</span> ${esc(a.sym)}
-      <input type="range" min="${(a.val - 0.5).toFixed(2)}" max="${(a.val + 0.5).toFixed(2)}" step="0.01" value="${v}"></span><span class="pv">${fs(v, 2)}</span><button>↺</button></div>`; }).join('');
+  if (!abOpen) { el.innerHTML = ''; return; }
+  const only = document.getElementById('abonly').checked;
+  const here = new Set(D ? D.params.filter(p => p.typ === 'gf').map(p => p.sp.split(' ')[0]) : []);
+  let last = null, html = '';
+  META.abund.forEach((a, i) => { const key = a.star + ':' + a.z, v = achg[key] !== undefined ? achg[key] : a.val;
+    if (only && !here.has(a.sym) && !(achg[key] !== undefined && Math.abs(achg[key] - a.val) > 1e-6)) return;
+    if (a.star !== last) { html += `<div class="abst" style="color:${SC[a.star]}">${esc(SL[a.star] || a.star)}</div>`; last = a.star; }
+    html += `<div class="pctl" data-i="${i}" title="${esc(a.star)} ${esc(a.sym)}"><span>${esc(a.sym)}
+      <input type="range" min="${(a.val - 0.5).toFixed(2)}" max="${(a.val + 0.5).toFixed(2)}" step="0.01" value="${v}"></span><span class="pv">${fs(v, 2)}</span><button>↺</button></div>`; });
+  el.innerHTML = html || '<span class="mut">no fitted abundance has lines in this chunk</span>';
   el.querySelectorAll('.pctl').forEach(r => { const a = META.abund[+r.dataset.i], key = a.star + ':' + a.z, inp = r.querySelector('input'), pv = r.querySelector('.pv');
-    inp.oninput = () => { achg[key] = +inp.value; pv.textContent = fs(+inp.value); draw(); };
-    r.querySelector('button').onclick = () => { delete achg[key]; inp.value = a.val; pv.textContent = fs(a.val); draw(); }; });
+    inp.oninput = () => { achg[key] = +inp.value; pv.textContent = fs(+inp.value); abCount(); draw(); };
+    r.querySelector('button').onclick = () => { delete achg[key]; inp.value = a.val; pv.textContent = fs(a.val); abCount(); draw(); }; });
 }
 async function load(c) {
   const msg = document.getElementById('msg'); msg.textContent = 'loading…';
@@ -188,7 +200,7 @@ async function load(c) {
     if (!cache[c] && window.AGF_INLINE && AGF_INLINE[c]) cache[c] = prep(AGF_INLINE[c]);
     if (!cache[c]) { const r = await fetch(`data/c${String(c).padStart(4, '0')}.json`); if (!r.ok) throw new Error(r.status); cache[c] = prep(await r.json()); }
     D = cache[c]; sel = -1; xr = null; msg.textContent = ''; location.hash = 'c' + c;
-    document.getElementById('csel').value = c; plist(); draw();
+    document.getElementById('csel').value = c; plist(); alist(); draw();
   } catch (e) { msg.textContent = 'could not load chunk ' + c + ' (' + e.message + ')'; }
 }
 const cs = document.getElementById('csel');
@@ -210,6 +222,9 @@ document.getElementById('copy').onclick = async () => {
   try { await navigator.clipboard.writeText(txt); document.getElementById('msg').textContent = 'copied ' + out.changes.length + ' line and ' + out.abund.length + ' abundance changes'; }
   catch (e) { document.getElementById('msg').textContent = 'copy the JSON below (clipboard refused)'; }
 };
+document.getElementById('abh').onclick = () => { abOpen = !abOpen; document.getElementById('abbox').style.display = abOpen ? '' : 'none';
+  document.getElementById('abh').firstChild.textContent = (abOpen ? '▾' : '▸') + ' Abundances '; alist(); };
+document.getElementById('abonly').onchange = alist;
 new ResizeObserver(() => draw()).observe(document.getElementById('plots'));
 alist();
 const h = location.hash.match(/^#c(\d+)$/);
