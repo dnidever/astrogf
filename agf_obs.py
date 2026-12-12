@@ -7,7 +7,8 @@ Output obs/{star}.npz: wave (A, in the synthesis frame: air, star at rest up to 
 flux (roughly normalized; the solver fits a linear continuum per chunk), ok (usable pixel), tell (telluric T).
 
 Frames:
-- Arcturus (Hinkle+1995, vacuum wavenumbers): same convention as the earlier calibration: per-block / per-season
+- Arcturus (Hinkle+1995, vacuum wavenumbers): summer and winter spectra of every page averaged on one grid (see
+  arcturus()); same frame convention as the earlier calibration: per-block / per-season
   corrections from atlasvel.py, then model_air * (1 + V0/c) = atlas, V0 = 82.0 km/s -> wave = atlas / (1 + V0/c).
 - Sun (NSO disk-centre atlases, vacuum wavenumbers): vacuum -> air with the IAU (Morton 2000) formula; the solar
   residual velocity (grav. redshift - convective blueshift) is left to the fitted velocity (prior STARS vsys).
@@ -27,11 +28,23 @@ def vac2air(w):
     return w / n
 
 
-def arcturus(d):
+def _box(y, n):
+    k = np.ones(n) / n
+    yp = np.concatenate([np.full(n // 2, y[0]), y, np.full(n // 2, y[-1])])
+    return np.convolve(yp, k, "valid")
+
+
+def arcturus(d, dlnl=2.0e-6, trim=0.5, ntap=7, maxdiff=0.04):
+    """Hinkle atlas: summer and winter (telluric-corrected) spectra of every page, merged onto one ln-lambda grid.
+    Each page/season: per-block velocity correction (atlasvel.py), page edges (trim cm-1) dropped, usable where
+    T > TMIN and 0.02 < flux < 1.15, weight T^2 tapered to zero over ntap pixels towards every mask/page edge.
+    Where the contributions disagree (5-pixel mean |deviation| > maxdiff/2, i.e. |summer - winter| > maxdiff)
+    the pixel is masked: a telluric residual in one season. Interleaving the two seasons point by point (as before)
+    made the spectrum zig-zag by the 1-3% summer-winter differences."""
     ns = {}
     exec(open(os.path.join(d, "atlasvel.py")).read(), ns)
     sigfac = ns["sigfac"]
-    W, F, OK, T = [], [], [], []
+    segs = []
     for f in sorted(glob.glob(os.path.join(d, "atlas", "ab*."))):
         s0 = float(f.split("ab")[-1][:-1])
         if s0 < 5500 or s0 > 10900:
@@ -39,9 +52,41 @@ def arcturus(d):
         a = np.loadtxt(f)
         for ses, (io, it, ir) in dict(summer=(1, 2, 3), winter=(4, 5, 6)).items():
             sig = a[:, 0] * sigfac(s0, ses)
-            ok = (a[:, it] > TMIN["arcturus"]) & (a[:, ir] > 0.02) & (a[:, ir] < 1.3)
-            W.append(1e8 / sig / (1 + V0_ARC / CL)); F.append(a[:, ir]); OK.append(ok); T.append(a[:, it])
-    return [np.concatenate(x) for x in (W, F, OK, T)]
+            inner = (a[:, 0] > a[:, 0].min() + trim) & (a[:, 0] < a[:, 0].max() - trim)
+            ok = inner & (a[:, it] > TMIN["arcturus"]) & (a[:, ir] > 0.02) & (a[:, ir] < 1.15)
+            w = 1e8 / sig / (1 + V0_ARC / CL)
+            o = np.argsort(w)
+            segs.append((w[o], a[o, ir], ok[o], a[o, it]))
+    lo = min(x[0][0] for x in segs); hi = max(x[0][-1] for x in segs)
+    grid = np.exp(np.arange(np.log(lo), np.log(hi), dlnl))
+    S = np.zeros(len(grid)); W = np.zeros(len(grid)); T = np.zeros(len(grid)); TW = np.zeros(len(grid))
+    parts = []
+    for w, fl, ok, t in segs:
+        i0, i1 = np.searchsorted(grid, [w[0], w[-1]])
+        g = grid[i0:i1]
+        if len(g) < 2 * ntap:
+            continue
+        fi = np.interp(g, w, fl); ti = np.interp(g, w, t)
+        oi = np.interp(g, w, ok.astype(float)) > 0.999
+        tap = np.where(oi, _box(oi.astype(float), ntap), 0.0) ** 2
+        wi = tap * np.clip(ti, 0, 1) ** 2
+        S[i0:i1] += wi * fi; W[i0:i1] += wi
+        T[i0:i1] += ti; TW[i0:i1] += 1
+        parts.append((i0, i1, fi, wi))
+    F = np.where(W > 0, S / np.maximum(W, 1e-300), 1.0)
+    # disagreement between contributions (summer vs winter, page overlaps)
+    dev = np.zeros(len(grid)); ncon = np.zeros(len(grid), int)
+    for i0, i1, fi, wi in parts:
+        u = wi > 0.05
+        dd = np.where(u, np.abs(_box(np.where(u, fi - F[i0:i1], 0.0), 5)), 0.0)
+        dev[i0:i1] = np.maximum(dev[i0:i1], dd); ncon[i0:i1] += u
+    bad = (ncon >= 2) & (dev > maxdiff / 2)
+    bad = _box(bad.astype(float), ntap) > 0
+    ok = (W > 0.05) & ~bad & (F > 0.02) & (F < 1.15)
+    tell = np.where(TW > 0, T / np.maximum(TW, 1), 0.0)
+    print("arcturus: {} grid points, usable {:.1%}, {:.1%} with both seasons, {:.2%} masked for summer/winter "
+          "disagreement > {}".format(len(grid), ok.mean(), (ncon >= 2).mean(), bad.mean(), maxdiff))
+    return grid, F, ok, tell
 
 
 def _read_nso(f):
