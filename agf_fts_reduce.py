@@ -7,24 +7,28 @@ usage: python -I agf_fts_reduce.py STAR OBJECT TEMPLATE FITS_DIR [options]
   FITS_DIR  directory with the SpArc FITS files (untrusted download: run with python -I)
 options: --fwhm KMS (common instrumental FWHM, default 6.0), --min-snr (per-pixel S/N from the scan difference,
   default 20), --max-sampling CM-1 (default 0.2: coarser spectra are skipped), --tmin (telluric transmission
-  threshold, default 0.97), --wmin/--wmax A (default 9000 / 18170: the telluric model ends at 18177 A)
+  threshold for the first continuum, default 0.97), --tcut (corrected-pixel transmission, default 0.90), --wmin/--wmax A (default 9000 / 18170: the telluric model ends at 18177 A)
 
 Per spectrum:
   1. forward and reverse scans averaged; white noise (per point, absolute) from their difference (MAD / sqrt 2);
      S/N is the 90th-percentile flux over that noise. Spectra with one scan get the median noise of the others.
   2. Gaussian apodization (FWHM 2 points, as the archive paper recommends some apodization of these unapodized
      data), vacuum wavenumber -> air wavelength (Morton 2000).
-  3. tellurics: Kitt Peak transmission from the NSO solar atlas (obs/sun.npz "tell", observer frame), scaled to the
-     spectrum's airmass (T ** X, X = 1.5 when the header has none) and compared with --tmin; masked pixels are
-     widened by one resolution element. Tellurics are masked, not divided out: most spectra have no same-night
-     standard, and the epochs' different stellar velocities fill each other's gaps in the co-add.
-  4. continuum: 90th percentile of the usable flux in 3 A bins, interpolated; filter edges (continuum below 30% of
-     its maximum) masked.
+  3. tellurics: Kitt Peak transmission from the NSO solar atlas (obs/sun.npz "tell", observer frame), smoothed to
+     the common FWHM and raised to a power fitted per spectrum (airmass, humidity), is divided out; pixels where
+     the corrected transmission is below --tcut (0.90) are masked. (--tmin only selects the pixels of the first
+     continuum and velocity.)
+  4. continuum: first 90th percentile of the usable flux in 3 A bins; then, iterated with the co-add, a smooth
+     (5 A bins) ratio of each spectrum to the co-add, so all spectra share one continuum; filter edges (continuum
+     below 30% of its maximum) masked.
   5. velocity: cross-correlation of 1 - flux with the template (rest frame) on usable pixels; parabolic peak.
      Spectra whose CCF peak is below --min-cc (default 0.5) are rejected (no reliable velocity).
   6. broadened to the common instrumental FWHM (Gaussian, quadrature; the spectrum's own resolution is taken as two
      points), shifted to the rest frame and resampled to a common grid (uniform in ln lambda, 2.5e-6).
-Co-add: weighted mean with weights (continuum / noise)^2 on usable pixels. Output keys as the other obs files
+  7. four iterations of: co-add, telluric power, continuum, 5-sigma clipping against the co-add.
+Co-add: weighted mean with weights (continuum x transmission / noise)^2 on usable pixels, tapered to zero over
+~2 FWHM towards each spectrum's mask edges; final normalization by a smooth upper envelope (95th percentile in
+4 A bins). Output keys as the other obs files
 (wave, flux, ok, tell) plus sigma (per-pixel noise of the co-add, normalized flux) and nspec.
 """
 import sys, os, glob, argparse
@@ -106,7 +110,9 @@ def main():
     ap.add_argument("--fwhm", type=float, default=6.0)
     ap.add_argument("--min-snr", type=float, default=20.0)
     ap.add_argument("--max-sampling", type=float, default=0.2)
-    ap.add_argument("--tmin", type=float, default=0.97)
+    ap.add_argument("--tmin", type=float, default=0.97, help="transmission above which pixels set the first continuum "
+                                                             "and velocity")
+    ap.add_argument("--tcut", type=float, default=0.90, help="corrected pixels need (smoothed) transmission >= this")
     ap.add_argument("--wmin", type=float, default=9000.0)
     ap.add_argument("--wmax", type=float, default=18170.0)
     ap.add_argument("--min-cc", type=float, default=0.5, help="reject spectra whose velocity CCF peak is lower")
@@ -143,8 +149,7 @@ def main():
         s["snr"] = np.percentile(f, 90) / s["noise"]
 
     grid = np.exp(np.arange(np.log(arg.wmin), np.log(arg.wmax), DLNL))
-    S = np.zeros(len(grid)); W = np.zeros(len(grid)); T = np.zeros(len(grid)); N = np.zeros(len(grid), int)
-    log = []
+    log, eps = [], []
     vgrid = np.arange(-150.0, 150.0, 0.25)
     for s in specs:
         if not np.isfinite(s["snr"]) or s["snr"] < arg.min_snr:
@@ -154,58 +159,134 @@ def main():
         w = vac2air(1e8 / s["sig"])[::-1]; f = f[::-1]
         X = s["airmass"] if s["airmass"] > 0.5 else 1.5
         T0 = np.interp(w, tw_tell, tt, left=0.0, right=0.0) ** X
-        ok = (T0 >= arg.tmin) & (w >= arg.wmin) & (w <= arg.wmax) & np.isfinite(f)
-        res_pts = max(1, int(round(2 * s["dsig"] / np.median(np.abs(np.diff(s["sig"]))))))
-        ok &= ~(conv((~ok).astype(float), np.ones(2 * res_pts + 1) / (2 * res_pts + 1)) > 1e-6)
+        inr = (w >= arg.wmin) & (w <= arg.wmax) & np.isfinite(f) & (np.interp(w, tw_tell, tt, left=-1, right=-1) >= 0)
+        ok = inr & (T0 >= arg.tmin)
         cont = continuum(w, f, ok)
         if cont is None:
             log.append((s, None, "no usable pixels")); continue
-        ok &= cont > 0.3 * np.max(conv(cont, np.ones(51) / 51))
-        fn_ = f / cont
-        ok &= (fn_ > 0.02) & (fn_ < 1.3)
+        edge = cont > 0.3 * np.max(conv(cont, np.ones(51) / 51))   # filter edges
+        ok &= edge & (f / cont > 0.02) & (f / cont < 1.3)
         if ok.sum() < 500:
             log.append((s, None, "too few usable pixels ({})".format(ok.sum()))); continue
-        v, cmax = ccf(w, fn_, ok, tw, tf, vgrid)
+        v, cmax = ccf(w, f / cont, ok, tw, tf, vgrid)
         if cmax < arg.min_cc:
             log.append((s, None, "velocity CCF peak {:.2f} < {:.2f} (v {:+.1f})".format(cmax, arg.min_cc, v))); continue
-        # broaden to the common instrumental FWHM; own resolution ~ 2 points
+        # uniform ln-lambda grid (observer frame), broadened to the common instrumental FWHM; the telluric
+        # transmission (atlas resolution, zenith-ish) is broadened to the full FWHM
         lnw = np.log(w)
         u = np.arange(lnw[0], lnw[-1], DLNL)
-        fu = np.interp(u, lnw, fn_); oku = np.interp(u, lnw, ok.astype(float)) > 0.999
-        tu = np.interp(u, lnw, T0); cu = np.interp(u, lnw, cont)
+        fu = np.interp(u, lnw, f)
+        base = np.interp(u, lnw, (inr & edge).astype(float)) > 0.999
         own = 2 * s["dsig"] / np.median(s["sig"]) * CL
         extra = np.sqrt(max(arg.fwhm ** 2 - own ** 2, 0.0))
         if extra > 0:
             k = gauss_kernel(extra / CL / 2.3548 / DLNL)
             fu = conv(fu, k)
-            oku &= ~(conv((~oku).astype(float), np.ones(len(k)) / len(k)) > 1e-6)
-        rest = np.exp(u) / (1 + v / CL)
-        fi = np.interp(grid, rest, fu, left=np.nan, right=np.nan)
-        oi = np.interp(grid, rest, oku.astype(float), left=0, right=0) > 0.999
-        ci = np.interp(grid, rest, cu, left=0, right=0)
-        ti = np.interp(grid, rest, tu, left=0, right=0)
-        wt = np.where(oi & np.isfinite(fi), (ci / s["noise"]) ** 2, 0.0)
-        S += wt * np.nan_to_num(fi); W += wt; T += wt * ti; N += (wt > 0)
-        log.append((s, dict(v=v, cc=cmax, own=own, extra=extra, usable=oku.mean(),
-                            lo=float(np.exp(u[0])), hi=float(np.exp(u[-1]))), "used"))
+            base &= ~(conv((~base).astype(float), np.ones(len(k)) / len(k)) > 1e-6)
+        tu = np.clip(np.interp(np.exp(u), tw_tell, tt, left=1.0, right=1.0), 1e-3, 1.0)
+        tu = np.clip(conv(tu, gauss_kernel(arg.fwhm / CL / 2.3548 / DLNL)), 1e-3, 1.0)
+        eps.append(dict(s=s, u=u, x=np.exp(u), rest=np.exp(u) / (1 + v / CL), f=fu, base=base, tb=tu, a=X,
+                        cont=np.interp(u, lnw, cont), v=v, cc=cmax, own=own, extra=extra))
+    if not eps:
+        sys.exit("no usable spectra")
 
+    def smooth_cont(x, r, ok, binw=5.0):
+        """robust smooth curve through r(x): median in binw bins (>= 30% usable), interpolated, 3-bin running mean"""
+        edges = np.arange(x[0], x[-1] + binw, binw)
+        cx, cy = [], []
+        for a, b in zip(edges[:-1], edges[1:]):
+            i0, i1 = np.searchsorted(x, [a, b])
+            m = ok[i0:i1]
+            if i1 - i0 > 10 and m.mean() >= 0.3:
+                cx.append(0.5 * (a + b)); cy.append(np.median(r[i0:i1][m]))
+        if len(cx) < 2:
+            return None
+        cy = np.array(cy)
+        if len(cy) >= 3:
+            cy = np.concatenate([cy[:1], (cy[:-2] + cy[1:-1] + cy[2:]) / 3, cy[-1:]])
+        return np.interp(x, cx, cy)
+
+    def coadd():
+        S = np.zeros(len(grid)); W = np.zeros(len(grid)); T = np.zeros(len(grid)); N = np.zeros(len(grid), int)
+        for e in eps:
+            tc = e["tb"] ** e["a"]
+            g = e["f"] / (e["cont"] * tc)
+            use = e["base"] & (tc >= arg.tcut) & np.isfinite(g) & (g > 0.02) & (g < 1.4)
+            # taper the weight to zero over ~2 FWHM towards every mask edge, so a spectrum entering or leaving the
+            # average (with its own small continuum / telluric residual) leaves no step in the co-add
+            nt = 2 * max(1, int(round(arg.fwhm / CL / DLNL))) + 1                   # odd: same-length convolution
+            tap = np.where(use, conv(use.astype(float), np.ones(nt) / nt), 0.0) ** 2
+            wt_o = np.where(use, tap * (e["cont"] * tc / e["s"]["noise"]) ** 2, 0.0)
+            gi = np.interp(grid, e["rest"], g, left=np.nan, right=np.nan)
+            wi = np.interp(grid, e["rest"], wt_o, left=0, right=0)
+            oi = np.interp(grid, e["rest"], use.astype(float), left=0, right=0) > 0.999
+            wi = np.where(oi & np.isfinite(gi), wi, 0.0)
+            if "clip" in e and e["clip"].any():                 # clipped pixels: widened and tapered as well
+                box = np.ones(nt) / nt
+                keep = ~(conv(e["clip"].astype(float), box) > 1e-6)
+                wi = np.where(keep, wi * conv(keep.astype(float), box) ** 2, 0.0)
+            e["gi"], e["wi"] = gi, wi
+            S += wi * np.nan_to_num(gi); W += wi; T += wi * np.interp(grid, e["rest"], tc); N += (wi > 0)
+        F = np.where(W > 0, S / np.maximum(W, 1e-300), np.nan)
+        return F, W, T, N
+
+    for it in range(4):
+        F, W, T, N = coadd()
+        for e in eps:
+            Fo = np.interp(e["rest"], grid, np.nan_to_num(F, nan=0.0), left=0, right=0)
+            Wo = np.interp(e["rest"], grid, W, left=0, right=0)
+            good = e["base"] & (Fo > 0.3) & (Wo > 0)
+            # telluric strength: power of the transmission, fitted where tellurics matter
+            tm = good & (e["tb"] < 0.995) & (e["tb"] > 0.3)
+            if tm.sum() > 200:
+                pa = np.arange(0.2, 4.01, 0.05)
+                chi = [np.sum((e["f"][tm] - e["cont"][tm] * Fo[tm] * e["tb"][tm] ** a) ** 2) for a in pa]
+                e["a"] = float(pa[int(np.argmin(chi))])
+            # continuum: smooth ratio of the spectrum to the co-add (shared continuum: no steps in the co-add)
+            tc = e["tb"] ** e["a"]
+            sel = good & (tc >= arg.tcut) & (Fo > 0.7)
+            c = smooth_cont(e["x"], e["f"] / np.maximum(Fo * tc, 1e-3), sel)
+            if c is not None:
+                e["cont"] = c
+        # outliers (residual tellurics, spikes): |deviation| > 5 sigma and > 0.03 from the co-add of the others
+        F, W, T, N = coadd()
+        for e in eps:
+            sg = 1 / np.sqrt(np.maximum(e["wi"], 1e-300))
+            d = e["gi"] - F
+            e["clip"] = (e["wi"] > 0) & (N > 1) & (np.abs(d) > 5 * sg) & (np.abs(d) > 0.03)
+    F, W, T, N = coadd()
     good = W > 0
-    flux = np.where(good, S / np.maximum(W, 1e-300), 1.0)
-    sigma = np.where(good, 1 / np.sqrt(np.maximum(W, 1e-300)), np.inf)
+    # final normalization: smooth upper envelope (95th percentile in 4 A bins, 5-bin running median)
+    cx, cy = [], []
+    for a in np.arange(grid[0], grid[-1], 4.0):
+        i0, i1 = np.searchsorted(grid, [a, a + 4.0])
+        m = good[i0:i1]
+        if m.sum() > 20:
+            cx.append(a + 2.0); cy.append(np.percentile(F[i0:i1][m], 95))
+    cy = np.array(cy)
+    cy = np.array([np.median(cy[max(0, k - 2):k + 3]) for k in range(len(cy))])
+    env = np.interp(grid, cx, cy)
+    flux = np.where(good, F / env, 1.0)
+    sigma = np.where(good, 1 / np.sqrt(np.maximum(W, 1e-300)) / env, np.inf)
     tell = np.where(good, T / np.maximum(W, 1e-300), 0.0)
     ok = good & (flux > 0.02) & (flux < 1.3)
+    for e in eps:
+        log.append((e["s"], dict(v=e["v"], cc=e["cc"], own=e["own"], extra=e["extra"], a=e["a"],
+                                 usable=float((e["wi"] > 0).sum()) / max(1, ((grid >= e["rest"][0]) & (grid <= e["rest"][-1])).sum()),
+                                 nclip=int(e["clip"].sum()), lo=float(e["x"][0]), hi=float(e["x"][-1])), "used"))
     os.makedirs(OUT, exist_ok=True)
     np.savez_compressed(os.path.join(OUT, arg.star + ".npz"), wave=grid, flux=flux.astype(np.float32), ok=ok,
                         tell=tell.astype(np.float32), sigma=sigma.astype(np.float32), nspec=N.astype(np.int16))
     with open(os.path.join(OUT, arg.star + "_reduce.txt"), "w") as fh:
-        fh.write("# {} ({}), template {}, common FWHM {} km/s, tmin {}\n".format(arg.star, arg.object, arg.template,
-                                                                               arg.fwhm, arg.tmin))
-        fh.write("# file date airmass coadds sampling(cm-1) S/N v(km/s) ccmax own_fwhm(km/s) range(A) usable status\n")
+        fh.write("# {} ({}), template {}, common FWHM {} km/s, telluric cut (corrected transmission) {}\n".format(
+            arg.star, arg.object, arg.template, arg.fwhm, arg.tcut))
+        fh.write("# file date airmass coadds sampling(cm-1) S/N v(km/s) ccmax own_fwhm(km/s) range(A) usable "
+                 "telluric_power clipped status\n")
         for s, r, st in log:
             if r:
-                fh.write("{} {} {:.2f} {} {:.3f} {:.0f} {:+.2f} {:.3f} {:.1f} {:.0f}-{:.0f} {:.2f} {}\n".format(
+                fh.write("{} {} {:.2f} {} {:.3f} {:.0f} {:+.2f} {:.3f} {:.1f} {:.0f}-{:.0f} {:.2f} {:.2f} {} {}\n".format(
                     s["file"], s["date"], s["airmass"], s["coadds"], s["dsig"], s["snr"], r["v"], r["cc"], r["own"],
-                    r["lo"], r["hi"], r["usable"], st))
+                    r["lo"], r["hi"], r["usable"], r["a"], r["nclip"], st))
             else:
                 fh.write("{} {} {:.2f} {} {:.3f} {:.0f} - - - - - {}\n".format(
                     s["file"], s["date"], s["airmass"], s["coadds"], s["dsig"], s["snr"], st))
