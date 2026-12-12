@@ -403,11 +403,17 @@ def main():
                 xl[:len(S["pids"])][S["keep"]] = x[:nl]
                 xl[-3:] = x[nl + 3*k:nl + 3*k + 3]
                 pred = (B["f"] - B["r"]) + B["J"] @ xl + (B["Jg"][:, fz] @ dg[fz] if len(fz) else 0.0)
-                dd.update({s + "_w": B["w"], s + "_f": B["f"], s + "_m": B["f"] - B["r"], s + "_p": pred})
-            cen = 0.5 * (DATA.fam["lo"][st["p_fam"][S["pids"]]] + DATA.fam["hi"][st["p_fam"][S["pids"]]])
+                dd.update({s + "_w": B["w"], s + "_f": B["f"], s + "_m": B["f"] - B["r"], s + "_p": pred,
+                           s + "_wt": B["wt"], s + "_v": B["v"], s + "_have": B["have"]})
+            pf = st["p_fam"][S["pids"]]
+            cen = 0.5 * (DATA.fam["lo"][pf] + DATA.fam["hi"][pf])
             np.savez(C.ROOT + "diag/iter{:02d}_dump_c{:04d}.npz".format(it, c), cen=cen, typ=st["p_type"][S["pids"]],
-                     code=DATA.fam["code"][st["p_fam"][S["pids"]]], step=np.array([step.get(p, 0.0) for p in S["pids"]]),
-                     keep=S["keep"], **dd)
+                     code=DATA.fam["code"][pf], step=np.array([step.get(p, 0.0) for p in S["pids"]]),
+                     keep=S["keep"], pid=S["pids"], val=st["p_val"][S["pids"]], sig_data=S["sig_data"],
+                     lo=DATA.fam["lo"][pf], hi=DATA.fam["hi"][pf], rescued=DATA.rescued[pf],
+                     prior_sig=st["p_sig"][S["pids"]], at_bound=(st["p_val"][S["pids"]] >= st["p_hi"][S["pids"]] - 1e-3) |
+                     (st["p_val"][S["pids"]] <= st["p_lo"][S["pids"]] + 1e-3),
+                     c0=DATA.ch["c0"][c], c1=DATA.ch["c1"][c], stars=np.array(S["stars"]), iteration=it, **dd)
         for j, p in enumerate(S["pids"]):
             f = st["p_fam"][p]
             fp.write("{} {} {:.3f} {:.2f} {} {:+.3f} {:+.3f} {:.3f} {}\n".format(
