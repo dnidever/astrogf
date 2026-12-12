@@ -1,10 +1,10 @@
-"""Compare whole atomic lists on the Sun and Arcturus atlases (e.g. starting list vs calibrated list vs APOGEE DR17).
+"""Compare whole atomic lists on the benchmark-star atlases (STARS) (e.g. starting list vs calibrated list vs APOGEE DR17).
 
 usage:
   python agf_listcmp.py run NCPU name=LIST.11[@W0:W1] [name=LIST.11 ...] [--iter N] [--chunks I0:I1]
       Synthesizes every model corner of each chunk with each list (lines within the list's own wavelength coverage
-      W0:W1 only, e.g. dr17=dr17atoms.11@15000:17000). Lists without the 999999.9999 nm end record get one. Arcturus is synthesized twice per list: with the starting
-      abundances ("start") and with the abundances fitted at state ITER ("fit").
+      W0:W1 only, e.g. dr17=dr17atoms.11@15000:17000). Lists without the 999999.9999 nm end record get one. Stars with fitted abundances (fit_abund) are synthesized
+      twice per list: with the starting abundances ("start") and with the abundances fitted at state ITER ("fit").
   python agf_listcmp.py chi2 [--out diag/listcmp] [--lists a,b,c]
       Per chunk and per star: corner interpolation, Gaussian broadening (STARS fwhm), then a fit of velocity and a
       linear continuum for each list separately. chi2 uses one common pixel set for all lists: usable atlas pixels
@@ -26,6 +26,11 @@ import agf_lines as L
 
 CL = 299792.458
 OUT = C.RUNDIR + "listcmp/"
+ABL = {s: (["start", "fit"] if C.STARS[s]["fit_abund"] else ["start"]) for s in C.STARS}   # abundance modes per star
+
+
+def load_obs():
+    return {s: dict(np.load(C.OBSDIR + s + ".npz")) for s in C.STARS if os.path.exists(C.OBSDIR + s + ".npz")}
 
 
 def load_chunks():
@@ -79,7 +84,6 @@ def run(arg):
         os.makedirs(OUT, exist_ok=True)
         np.savez(OUT + "chunks.npz", **ch)
     st = dict(np.load(C.STATEDIR + "iter{:02d}.npz".format(arg.iter)))
-    fitoff = {int(z): float(v) for z, v in zip(st["abu_z"], st["abu_val"]) if v != 0.0}
     lists, cover = {}, {}
     for spec in arg.lists:
         name, rest = spec.split("=", 1)
@@ -90,9 +94,8 @@ def run(arg):
         cover[name] = tuple(map(float, rng.split(":"))) if rng else (C.WMIN, C.WMAX)
     if "sentinel" not in G:
         G["sentinel"] = L.read(C.ATOMLIST)[-1:].copy()
-    G.update(ch=ch, lists=lists, abund={("sun", "start"): C.abundances("sun"),
-                                         ("arcturus", "start"): C.abundances("arcturus"),
-                                         ("arcturus", "fit"): C.abundances("arcturus", fitoff)})
+    G.update(ch=ch, lists=lists, abund={(s, ab): C.abundances(s, C.state_abund(st, s) if ab == "fit" else None)
+                                        for s in C.STARS for ab in ABL[s]})
     os.makedirs(OUT + "tmp/", exist_ok=True); os.makedirs(C.WORKDIR, exist_ok=True)
     nc = len(ch["c0"])
     c0, c1 = (0, nc) if arg.chunks is None else map(int, arg.chunks.split(":"))
@@ -102,7 +105,7 @@ def run(arg):
         for c in range(c0, c1):
             if ch["c0"][c] < w0 or ch["c1"][c] > w1:
                 continue
-            for star, abl in (("sun", ["start"]), ("arcturus", ["start", "fit"])):
+            for star, abl in ABL.items():
                 for ab in abl:
                     for k in range(len(C.STARS[star]["corners"])):
                         jobs.append((name, c, star, ab, k))
@@ -142,7 +145,8 @@ def obs_window(star, f0, f1):
     o = G["obs"][star]
     i0, i1 = np.searchsorted(o["wave"], [f0, f1])
     w, f, ok = o["wave"][i0:i1], o["flux"][i0:i1].astype(float), o["ok"][i0:i1]
-    wt = np.full(len(w), 1.0 / (C.STARS[star]["sigma"]**2 + C.STARS[star]["floor"]**2))
+    sg = o["sigma"][i0:i1].astype(float) if "sigma" in o and C.STARS[star]["sigma"] <= 0 else C.STARS[star]["sigma"]
+    wt = np.full(len(w), 1.0) / (sg**2 + C.STARS[star]["floor"]**2)
     if C.PER_ANGSTROM and len(w) > 2:
         wt *= np.clip(np.gradient(w), 0, 5*C.REF_DLAM) / C.REF_DLAM
     return w[ok], f[ok], wt[ok]
@@ -185,15 +189,17 @@ def chunk_models(c, star, keys, f0, f1):
 
 
 def chi2(arg):
-    G["obs"] = {s: dict(np.load(C.OBSDIR + s + ".npz")) for s in C.STARS}
+    G["obs"] = load_obs()
     ch = load_chunks()
     have = available()
     names = sorted({k[0] for k in have})
     if arg.lists:
         names = [n for n in names if n in arg.lists.split(",")]
     rows = []
-    for star, abl in (("sun", ["start"]), ("arcturus", ["start", "fit"])):
+    for star, abl in ABL.items():
         keys_all = [(n, ab) for n in names for ab in abl if (n, star, ab) in have]
+        if not keys_all or star not in G["obs"]:
+            continue
         for c in sorted(set.union(*[have[(n, star, ab)] for n, ab in keys_all])):
             keys = [k for k in keys_all if c in have[(k[0], star, k[1])]]
             r = chunk_models(c, star, keys, ch["f0"][c], ch["f1"][c])
@@ -222,9 +228,11 @@ def chi2(arg):
             out.append((k, len(common), n, x / max(n, 1), np.sqrt(sum(r[8]**2 * r[6] for r in rr) / max(n, 1))))
         return out
     print("chi2 per pixel (common pixels per chunk, nuisance fit per list, no clipping)")
-    for star, abl in (("sun", ["start"]), ("arcturus", ["start", "fit"])):
+    for star, abl in ABL.items():
         for ab in abl:
             ks = [(n, ab) for n in names if (n, star, ab) in have]
+            if not ks:
+                continue
             for lab, sel in (("all common chunks", None),):
                 for k, nch, n, x, rms in total(star, ks, sel):
                     print("  {:8s} abund={:5s} list={:8s} chunks {:3d} npix {:7d}  chi2/pix {:7.3f}  rms {:.4f}".format(
@@ -304,7 +312,7 @@ def plot(arg):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    G["obs"] = {s: dict(np.load(C.OBSDIR + s + ".npz")) for s in C.STARS}
+    G["obs"] = load_obs()
     ch = load_chunks()
     have = available()
     names = arg.lists.split(",")
@@ -313,10 +321,11 @@ def plot(arg):
             "fit3": "fit 3 (rescued lines protected)",
             "fit4": "fit 4 (unconfirmed rescues dropped)", "dr17": "APOGEE DR17"}
     c = int(np.searchsorted(ch["c0"], 0.5 * (arg.w0 + arg.w1)) - 1)
-    fig, ax = plt.subplots(4, 1, figsize=(13, 9.5 if arg.changes else 8.5), sharex=True,
-                           gridspec_kw=dict(height_ratios=[3, 1.2, 3, 1.2]))
-    for j, star in enumerate(("sun", "arcturus")):
-        ab = "start" if star == "sun" else arg.abund
+    pst = [s for s in C.STARS if s in G["obs"]]
+    fig, ax = plt.subplots(2 * len(pst), 1, figsize=(13, (9.5 if arg.changes else 8.5) * len(pst) / 2), sharex=True,
+                           gridspec_kw=dict(height_ratios=[3, 1.2] * len(pst)))
+    for j, star in enumerate(pst):
+        ab = arg.abund if arg.abund in ABL[star] else "start"
         keys = [(n, ab) for n in names if (n, star, ab) in have and c in have[(n, star, ab)]]
         r = chunk_models(c, star, keys, ch["f0"][c], ch["f1"][c])
         if r is None:
@@ -332,11 +341,11 @@ def plot(arg):
             a0.plot(ow[w], M[w], color=cols.get(k[0]), lw=1.1, label="{}  ($\\chi^2$/pix {:.2f})".format(labs.get(k[0], k[0]), x2))
             a1.plot(ow[w], (of - M)[w], ".", color=cols.get(k[0]), ms=1.8)
         a1.axhline(0, color="k", lw=0.5)
-        a0.set_ylabel("Sun (disk centre)" if star == "sun" else "Arcturus")
+        a0.set_ylabel({"sun": "Sun (disk centre)", "epseri": "ε Eri"}.get(star, star.capitalize()))
         a1.set_ylabel("obs − model"); a1.set_ylim(-0.08, 0.08)
         a0.legend(fontsize=8, loc="lower left", ncol=2)
     if arg.changes:
-        mark_changes([ax[0], ax[2]], ["sun", "arcturus"], arg.changes, arg.w0, arg.w1, base=arg.base)
+        mark_changes(list(ax[::2]), pst, arg.changes, arg.w0, arg.w1, base=arg.base)
     ax[-1].set_xlabel("air wavelength (Å)")
     if arg.changes:
         ax[0].set_title("{:.0f}–{:.0f} Å".format(arg.w0, arg.w1), pad=70)

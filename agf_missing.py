@@ -26,9 +26,10 @@ import agf_listcmp as X
 from agf_setup import proxy
 
 CL = 299792.458
-THR = {"sun": 0.015, "arcturus": 0.03}
-TOL = {"sun": 0.06, "arcturus": 0.10}
-DMIN = {"sun": 0.003, "arcturus": 0.01}
+SL = list(C.STARS)
+THR = {s: v["feat"][0] for s, v in C.ALL_STARS.items()}      # per star: agf_config STARS "feat"
+TOL = {s: v["feat"][1] for s, v in C.ALL_STARS.items()}
+DMIN = {s: v["feat"][2] for s, v in C.ALL_STARS.items()}
 
 
 def extrema(ow, res, thr):
@@ -50,14 +51,14 @@ def main():
     ap.add_argument("--iter", type=int, default=None)
     ap.add_argument("--max-boost", type=float, default=2.5)
     arg = ap.parse_args()
-    X.G["obs"] = {s: dict(np.load(C.OBSDIR + s + ".npz")) for s in C.STARS}
+    X.G["obs"] = X.load_obs()
     a = L.read(C.ATOMLIST)
     idx = L.sublist(a, C.WMIN - 5, C.WMAX + 5)
     w = a["v"][idx, 0] * 10.0
-    prs = {s: proxy(a, idx, s) for s in C.STARS}
+    prs = {s: proxy(a, idx, s) for s in X.ABL}
     fitted = np.zeros(len(idx), bool)
     if arg.iter is not None:
-        fam = dict(np.load(C.SETUPDIR + "families.npz"))
+        fam = C.load_families()
         st = dict(np.load(C.STATEDIR + "iter{:02d}.npz".format(arg.iter)))
         for f in np.unique(st["p_fam"][st["p_active"]]):
             m = fam["flat"][fam["off"][f]:fam["off"][f + 1]] - idx[0]
@@ -66,7 +67,8 @@ def main():
     ch = X.load_chunks()
     have = X.available()
     feats = []                                              # (wave, star, type, depth)
-    for star, ab in (("sun", "start"), ("arcturus", "fit")):
+    for star in X.ABL:
+        ab = X.ABL[star][-1]                                # "fit" where the star's abundances are fitted
         for c in sorted(have.get((arg.name, star, ab), [])):
             r = X.chunk_models(c, star, [(arg.name, ab)], ch["f0"][c], ch["f1"][c])
             if r is None:
@@ -124,28 +126,28 @@ def main():
         near = ";".join("{:.3f}:{}:{:+.2f}:{:.2f}eV".format(w[q], X.species(a["v"][idx[q], 1]) if hasattr(X, "species") else a["v"][idx[q], 1],
                                                           a["v"][idx[q], 2], min(abs(a["v"][idx[q], 3]), abs(a["v"][idx[q], 5])) / 8065.54)
                         for q in k)
-        rows.append((np.mean([feats[g][0] for g in grp]), t, ds.get("sun", np.nan), ds.get("arcturus", np.nan), near))
+        rows.append((np.mean([feats[g][0] for g in grp]), t, [ds.get(s, np.nan) for s in SL], near))
     with open(arg.out, "w") as fh:
-        fh.write("# wave(A,air,rest) type depth_sun depth_arc nearest_list_lines(wave:species:loggf:Elow)\n")
+        fh.write("# wave(A,air,rest) type " + " ".join("depth_" + s for s in SL) +
+                 " nearest_list_lines(wave:species:loggf:Elow)\n")
         for r in rows:
-            fh.write("{:.3f} {:8s} {:6.3f} {:6.3f} {}\n".format(*r))
-    print("features by type (either star / both stars):")
+            fh.write("{:.3f} {:8s} {} {}\n".format(r[0], r[1], " ".join("{:6.3f}".format(d) for d in r[2]), r[3]))
+    nst = lambda r: int(np.isfinite(r[2]).sum())
+    print("features by type (total; seen in 1 / 2 / 3+ stars; per star):")
     for t in ("missing", "poor", "weak", "spurious"):
         rr = [r for r in rows if r[1] == t]
-        both = sum(1 for r in rr if np.isfinite(r[2]) and np.isfinite(r[3]))
-        print("  {:8s} {:5d}  (both stars {:4d}, Sun only {:4d}, Arcturus only {:4d})".format(
-            t, len(rr), both, sum(1 for r in rr if np.isfinite(r[2]) and not np.isfinite(r[3])),
-            sum(1 for r in rr if np.isfinite(r[3]) and not np.isfinite(r[2]))))
+        print("  {:8s} {:5d}  ({:4d} / {:4d} / {:4d})  ".format(t, len(rr), sum(nst(r) == 1 for r in rr),
+              sum(nst(r) == 2 for r in rr), sum(nst(r) >= 3 for r in rr)) +
+              " ".join("{} {}".format(s, sum(np.isfinite(r[2][k]) for r in rr)) for k, s in enumerate(SL)))
     print("by band (missing / poor / spurious):")
     for b0, b1 in ((9000, 11300), (11300, 13500), (13500, 15000), (15000, 17000), (17000, 18000)):
         rr = [r for r in rows if b0 <= r[0] < b1]
         print("  {:5d}-{:5d}  {:4d} {:4d} {:4d}".format(b0, b1, sum(r[1] == "missing" for r in rr),
                                                      sum(r[1] == "poor" for r in rr), sum(r[1] == "spurious" for r in rr)))
-    print("strongest missing features seen in both stars:")
-    rr = sorted([r for r in rows if r[1] == "missing" and np.isfinite(r[2]) and np.isfinite(r[3])],
-                key=lambda r: -(r[2] + r[3]))
+    print("strongest missing features seen in two or more stars:")
+    rr = sorted([r for r in rows if r[1] == "missing" and nst(r) >= 2], key=lambda r: -np.nansum(r[2]))
     for r in rr[:20]:
-        print("  {:.3f}  Sun {:.3f}  Arc {:.3f}".format(*r[:1], r[2], r[3]))
+        print("  {:.3f}  ".format(r[0]) + "  ".join("{} {:.3f}".format(s, d) for s, d in zip(SL, r[2]) if np.isfinite(d)))
     print("wrote", arg.out, len(rows), "features")
 
 

@@ -21,7 +21,6 @@ IP = {1: 13.6, 2: 24.6, 3: 5.39, 4: 9.32, 5: 8.30, 6: 11.26, 7: 14.53, 8: 13.62,
       12: 7.65, 13: 5.99, 14: 8.15, 15: 10.49, 16: 10.36, 17: 12.97, 18: 15.76, 19: 4.34, 20: 6.11, 21: 6.56,
       22: 6.83, 23: 6.75, 24: 6.77, 25: 7.43, 26: 7.90, 27: 7.88, 28: 7.64, 29: 7.73, 30: 9.39, 31: 6.0, 32: 7.9,
       37: 4.18, 38: 5.69, 39: 6.22, 40: 6.63, 56: 5.21, 57: 5.58, 58: 5.54, 60: 5.53, 63: 5.67, 66: 5.94, 70: 6.25}
-PROXY_T = {"sun": (5000.0, 1.0), "arcturus": (4286.0, 0.0)}    # (T, log Pe) of a representative line-forming layer
 
 
 def proxy(a, idx, star):
@@ -31,7 +30,7 @@ def proxy(a, idx, star):
     ab = C.abundances(star)
     Z = np.floor(v[:, 1] + 1e-6).astype(int)
     ion = np.round((v[:, 1] - Z) * 100).astype(int)
-    T, lpe = PROXY_T[star]
+    T, lpe = C.ALL_STARS[star]["proxy_t"]
     th = 5040.0 / T
     lr = np.array([-0.18 + 2.5*np.log10(T) - th*IP.get(z, 8.0) - lpe for z in Z])    # log N+/N0
     frac = np.where(ion == 0, -np.log10(1 + 10**lr), lr - np.log10(1 + 10**lr))
@@ -119,7 +118,7 @@ def main():
                     t = l.split(); q = (round(float(t[2]), 2), int(round(float(t[1]) * 1000)))
                     nr += (init_gf.pop(q, None) is not None); init_dm.pop(q, None)
             print(nr, "warm-start values reset")
-        init_abu = {int(z): float(v) for z, v in zip(ost["abu_z"], ost["abu_val"])}
+        init_abu = {s: C.state_abund(ost, s) for s in C.ABU_STARS}
         print("start values from", arg.init_state, ":", len(fv), "families")
     keep = []
     for f in fams:
@@ -146,8 +145,7 @@ def main():
             continue
         strong = any(fp[s] > C.STRONG_PROXY[s] for s in vis) and np.any(a["v"][f, L.GW] != 0.0)
         keep.append(dict(idx=f, dm0=dm0, off=off, rescued=bool(r), lo=lo, hi=hi, code=float(np.round(a["v"][f[0], 1], 2)),
-                         p_sun=fp["sun"], p_arc=fp["arcturus"], c_sun=cv["sun"], c_arc=cv["arcturus"],
-                         strong=bool(strong)))
+                         fp=fp, cv=cv, strong=bool(strong)))
     nf = len(keep)
     print(nf, "candidate families,", sum(k["strong"] for k in keep), "with damping parameters,",
           sum(k["rescued"] for k in keep), "rescued")
@@ -163,9 +161,9 @@ def main():
     flat = np.concatenate([k["idx"] for k in keep])
     off = np.concatenate([[0], np.cumsum([len(k["idx"]) for k in keep])])
     np.savez(C.SETUPDIR + "families.npz", flat=flat, off=off, lo=lo, hi=hi, ilo=ilo, ihi=ihi, chunk=chunk,
-             code=np.array([k["code"] for k in keep]), p_sun=np.array([k["p_sun"] for k in keep]),
-             p_arc=np.array([k["p_arc"] for k in keep]), c_sun=np.array([k["c_sun"] for k in keep]),
-             c_arc=np.array([k["c_arc"] for k in keep]), strong=strong)
+             code=np.array([k["code"] for k in keep]), strong=strong,
+             **{"p_" + s: np.array([k["fp"][s] for k in keep]) for s in C.STARS},
+             **{"c_" + s: np.array([k["cv"][s] for k in keep]) for s in C.STARS})
     nc = len(edges) - 1
     flo = np.array([min(edges[c], ilo[chunk == c].min() if np.any(chunk == c) else edges[c]) for c in range(nc)])
     fhi = np.array([max(edges[c+1], ihi[chunk == c].max() if np.any(chunk == c) else edges[c+1]) for c in range(nc)])
@@ -198,9 +196,11 @@ def main():
                                                                     int(((pt == 1) & (val != 0)).sum())))
     np.savez(C.SETUPDIR + "rescued.npz", fam=np.array([q for q in range(nf) if keep[q]["rescued"]], int))
     np.savez(C.STATEDIR + "iter00.npz", p_fam=pf, p_type=pt, p_val=val, p_sig=sig, p_lo=plo,
-             p_hi=phi, p_active=np.ones(len(pf), bool), abu_z=zs, abu_val=np.array([init_abu.get(int(z), 0.0) for z in zs]),
-             abu_free=np.zeros(len(zs), bool), vel_sun=np.full(nc, C.STARS["sun"]["vsys"]),
-             vel_arcturus=np.full(nc, C.STARS["arcturus"]["vsys"]), iteration=0, jac_iter=-1, pruned=False)
+             p_hi=phi, p_active=np.ones(len(pf), bool), abu_z=zs,
+             **{"abu_val_" + s: np.array([init_abu.get(s, {}).get(int(z), 0.0) for z in zs]) for s in C.ABU_STARS},
+             **{"abu_free_" + s: np.zeros(len(zs), bool) for s in C.ABU_STARS},
+             **{"vel_" + s: np.full(nc, C.STARS[s]["vsys"]) for s in C.STARS},
+             stars=np.array(list(C.STARS)), iteration=0, jac_iter=-1, pruned=False)
     json.dump(dict(nfam=nf, nchunk=nc, nparam=len(pf), edges=[float(e) for e in edges]),
               open(C.SETUPDIR + "summary.json", "w"), indent=1)
     print(nc, "chunks;", len(pf), "parameters;", "families per chunk: median", int(np.median(np.bincount(chunk))),

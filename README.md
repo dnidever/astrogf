@@ -1,7 +1,9 @@
-# astrogf: astrophysical log gf and vdW damping from the Sun and Arcturus (Jacobian least squares)
+# astrogf: astrophysical log gf and vdW damping from FTS spectra of the Sun, Arcturus and other benchmark stars (Jacobian least squares)
 
 Calibrates the log gf and van der Waals damping of a synspec atomic line list against FTS atlases of the Sun
-(disk centre) and Arcturus. The first goal is an astrophysically adjusted list from 9000 Å to 2 µm. The current
+(disk centre) and Arcturus, plus co-added Kitt Peak FTS archive spectra of Aldebaran and ε Eri (mostly the H band).
+Every star is an entry of `STARS` in `agf_config.py`; `AGF_STARS` (e.g. `sun,arcturus`) selects the stars of a run
+(default: all four). The first goal is an astrophysically adjusted list from 9000 Å to 2 µm. The current
 configuration (`WMIN`, `WMAX` in `agf_config.py`) and prepared spectra cover 9000–18000 Å. Synthesis runs on a SLURM
 cluster. External inputs (atlases, atmospheres, synspec) are described in [DATA.md](DATA.md).
 
@@ -13,7 +15,8 @@ Paths come from environment variables; the defaults are in parentheses:
 | `AGF_ROOT` | working directory for `setup/`, `obs/`, `runs/`, `state/`, `diag/` | this directory |
 | `AGF_SYNSPEC` | synspec install with `bin/` and `python/` | `~/projects/synspec` |
 | `AGF_MARCS` | MARCS atmospheres | `~/atmos/MARCS_v3_2016` |
-| `AGF_ARCMOL` | Arcturus molecular list | `~/turbo/arcturus/gfMOLarc.20.11` |
+| `AGF_ARCMOL` | Arcturus molecular list (also used for Aldebaran) | `~/turbo/arcturus/gfMOLarc.20.11` |
+| `AGF_STARS` | stars of the run, comma separated | `sun,arcturus,aldebaran,epseri` |
 | `AGF_DR17` | DR17 atomic list, for the comparison script only | `~/dr17_linelists/dr17atoms.11` |
 
 The `.sbatch` files carry site-specific account, partition and conda lines; set `AGF_CONDA_ENV` to the
@@ -41,6 +44,7 @@ Arcturus at those abundances.
 | `agf_config.py` | all settings: paths, chunking, thresholds, priors, bounds, stars (models, abundances, broadening, weights) |
 | `agf_lines.py` | synspec binary list I/O (108-byte records; `.00` stats), families (HFS/isotope groups), offsets |
 | `agf_obs.py` | **local**: atlases → `obs/{sun,arcturus}.npz` (air wavelengths in the synthesis frame, telluric masks) |
+| `agf_fts_reduce.py` | **local**: Kitt Peak FTS archive (SpArc) spectra of one star → `obs/STAR.npz` (apodization, telluric mask, rest frame, weighted co-add, per-pixel σ) |
 | `agf_setup.py` | candidate families (strength proxy + atlas coverage), chunk edges placed in gaps, initial state `state/iter00.npz` |
 | `agf_synth.py` | one synspec run (flux, or μ=1 intensity via an extra `fort.55` record → `fort.10`/`fort.18`) |
 | `agf_run.py` | cluster worker: base corners plus coloured finite-difference runs, for each chunk and star → `runs/iterNN/` |
@@ -56,6 +60,8 @@ Arcturus at those abundances.
 # prepare observations (wherever the atlases are; copy obs/ to the cluster)
 python -I agf_obs.py arcturus ARCTURUS_DIR
 python -I agf_obs.py sun NSO_NIRATL_DIR NSO_PHOTATL_DIR
+python -I agf_fts_reduce.py aldebaran "alf Tau" arcturus SPARC_FITS_DIR    # needs obs/sun.npz (telluric model)
+python -I agf_fts_reduce.py epseri "eps Eri" sun SPARC_FITS_DIR
 
 # cluster
 python agf_setup.py                         # -> setup/, state/iter00.npz
@@ -64,7 +70,7 @@ python agf_solve.py 0 --broadening sun      # optional: chi2 vs FWHM, then set S
 sbatch agf_iter.sbatch 1                    # full Jacobian again (after pruning)
 sbatch agf_iter.sbatch 2 --base-only        # cheap: base spectra only, reuse the iteration-1 Jacobian
 sbatch agf_iter.sbatch 3                    # refresh the Jacobian ...
-python agf_solve.py N --broadening arcturus --dry   # weak-line FWHM scan after convergence
+python agf_solve.py N --broadening STAR --dry       # weak-line FWHM scan after convergence (any star)
 python agf_apply.py N lists/gfATOastro.19.11 --average 4 --dmp-species   # when steps are small
 ```
 Test on a few chunks with `--chunks I0:I1` (passed through to both run and solve).
@@ -74,18 +80,22 @@ Test on a few chunks with `--chunks I0:I1` (passed through to both run and solve
   - Responses come from one model corner (`jac_corner`), while the base spectrum is the 4-corner interpolation.
   - Responses from earlier iterations are reused with `--base-only`.
   - Both only affect the convergence rate, not where it converges. The exception is where the Jacobian is badly off.
-- **Arcturus abundance derivative**: the sum of the gf responses of that element's active families. This
+- **Abundances**: the Sun's are fixed (they set the gf scale); every other star with `fit_abund` has free
+  per-element abundances (C, N, O fixed: they are set by the molecules). The abundance derivative is the sum of the gf responses of that element's active families. This
   neglects electron-donor and continuum effects and the element's weak, unparameterised lines.
 - **Molecules and H lines** are never adjusted. They are part of the base spectrum.
 - **Families** (same species and levels within 0.5 cm⁻¹, within 2 Å) move together.
 - **Proxy thresholds** in `agf_config.py` are rough. `diag/iter00_proxy.txt` shows the fraction of
   parameters kept per proxy bin: if the lowest bins still keep a large fraction, lower `PROXY_MIN` and rerun setup.
 - **Weights**: per pixel, `1/(sigma² + floor²)` times the pixel spacing over 0.01 Å, so dense FTS sampling isn't
-  over-weighted. The floors (0.5% Sun, 1% Arcturus) stand for model error and keep either star from dominating.
+  over-weighted. `sigma` 0 in `STARS` means the per-pixel σ of the obs file (the co-added archive spectra). The
+  floors (0.5% Sun, 0.8–1% the others) stand for model error and keep any one star from dominating.
+- **Archive spectra** (Aldebaran, ε Eri) are masked, not corrected, for tellurics, and degraded to a common
+  6 km/s instrumental FWHM; their `fwhm` in `STARS` adds macroturbulence and should be set by the broadening scan.
 - **Prior overrides**: `setup/prior_override.txt` takes lines of `wave(A) code sigma lo hi`, for example 2× the NIST
   grade for lab lines. Without it, each gf has a 0.5 dex soft prior inside [−2, +0.75].
 
 ## Outputs to look at
 - `diag/iterNN_chunks.txt`: χ²/pixel and velocity per chunk and star.
 - `diag/iterNN_params.txt`: every parameter's value, step and data-only σ.
-- The Arcturus abundances are printed in the job log.
+- The fitted abundances of each star are printed in the job log.

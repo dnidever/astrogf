@@ -1,6 +1,6 @@
 """Step 2 (Tempest worker): synthesis for one iteration -> runs/iterNN/{star}_c{chunk}.npz
 
-usage: python agf_run.py ITER NCPU [--base-only] [--chunks I0:I1] [--stars sun,arcturus]
+usage: python agf_run.py ITER NCPU [--base-only] [--chunks I0:I1] [--stars sun,arcturus,...]  (default: AGF_STARS)
 
 For each chunk and star:
   - base spectrum at every model corner, with the current parameters (state/iterNN.npz);
@@ -37,7 +37,7 @@ def colour(ids, ilo, ihi, gap):
 
 def load(it):
     st = dict(np.load(C.STATEDIR + "iter{:02d}.npz".format(it)))
-    fam = dict(np.load(C.SETUPDIR + "families.npz"))
+    fam = C.load_families()
     ch = dict(np.load(C.SETUPDIR + "chunks.npz"))
     return st, fam, ch
 
@@ -57,8 +57,9 @@ def line_offsets(a, st, fam):
 
 def star_params(st, fam, c, star):
     """active parameter ids of chunk c that a star can constrain (visible + covered)"""
-    pk = "p_sun" if star == "sun" else "p_arc"
-    ck = "c_sun" if star == "sun" else "c_arc"
+    pk, ck = "p_" + star, "c_" + star
+    if pk not in fam:
+        return np.zeros(0, int)                            # star not in this setup
     f = st["p_fam"]
     m = (st["p_active"] & (fam["chunk"][f] == c) & (fam[ck][f] >= 0.3) & (fam[pk][f] > C.PROXY_MIN[star] - 0.5))
     return np.where(m)[0]
@@ -102,16 +103,15 @@ def main():
     ap.add_argument("ncpu", type=int)
     ap.add_argument("--base-only", action="store_true")
     ap.add_argument("--chunks", default=None)
-    ap.add_argument("--stars", default="sun,arcturus")
+    ap.add_argument("--stars", default=",".join(C.STARS))
     arg = ap.parse_args()
     it = arg.iter
     st, fam, ch = load(it)
     a = L.read(C.ATOMLIST)
     dgf, ddm = line_offsets(a, st, fam)
-    abu_off = {int(z): float(v) for z, v in zip(st["abu_z"], st["abu_val"]) if v != 0.0}
     rd = C.RUNDIR + "iter{:02d}/".format(it)
     G.update(a=a, st=st, fam=fam, ch=ch, dgf=dgf, ddm=ddm, tmp=rd + "tmp/",
-             abund={s: C.abundances(s, abu_off if C.STARS[s]["fit_abund"] else None) for s in C.STARS})
+             abund={s: C.abundances(s, C.state_abund(st, s)) for s in C.STARS})
     for d in (rd + "tmp/", C.WORKDIR):
         os.makedirs(d, exist_ok=True)
     nc = len(ch["c0"])

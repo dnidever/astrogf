@@ -11,7 +11,13 @@ Nothing here is in the repository. Each input is listed with where it comes from
   - `niratl` (Livingston & Wallace 1991, near-IR atlas): about 1.1–5.4 µm.
   The two are merged, with telluric transmission and interpolated-gap masks applied.
 
-Run `agf_obs.py` with `python -I` on these downloaded files. They are untrusted input, and `-I` keeps Python from
+- **Aldebaran, ε Eri**: Kitt Peak Mayall FTS archive (SpArc, https://sparc.sca.iu.edu), the `*_NormRes.fits`
+  files (forward and reverse scans, vacuum wavenumber, unapodized, no telluric correction). `agf_fts_reduce.py`
+  co-adds them into `obs/aldebaran.npz` and `obs/epseri.npz`, with `obs/STAR_reduce.txt` listing every spectrum
+  used (date, airmass, S/N, velocity). Coverage is mostly 14300–18170 Å (Aldebaran also one spectrum at
+  10125–11390 Å).
+
+Run `agf_obs.py` and `agf_fts_reduce.py` with `python -I` on these downloaded files. They are untrusted input, and `-I` keeps Python from
 importing code that sits next to them.
 
 ## Synthesis inputs
@@ -22,6 +28,10 @@ importing code that sits next to them.
 - **MARCS model atmospheres**, 2016 release (`$AGF_MARCS/mod_z*/`):
   - Sun: plane-parallel models at 5750 and 6000 K, log g 4.0 and 4.5.
   - Arcturus: spherical models at 4250 and 4500 K, log g 1.5 and 2.0, [M/H] −0.5, [α/M] +0.25.
+  - Aldebaran: spherical models at 3900 and 4000 K, log g 1.0 and 1.5, [M/H] −0.25 (Heiter+2015 3927 K, 1.11;
+    abundances scaled to [Fe/H] −0.37, CNO from Tsuji 2008).
+  - ε Eri: plane-parallel models at 5000 and 5250 K, log g 4.5 and 5.0, [M/H] 0 (Heiter+2015 5076 K, 4.61;
+    [Fe/H] −0.09).
 
 ## Comparison
 - **APOGEE DR17 atomic list** (`synspec.20200921nlte.atoms`), converted to synspec binary as `dr17atoms.11`

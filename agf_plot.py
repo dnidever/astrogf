@@ -7,7 +7,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 z = np.load(sys.argv[1])
-stars = [s for s in ("sun", "arcturus") if s + "_w" in z]
+stars = [k[:-2] for k in z.files if k.endswith("_w")]
 fig, ax = plt.subplots(2 * len(stars), 1, figsize=(16, 4.2 * len(stars)), sharex=True,
                        gridspec_kw=dict(height_ratios=[3, 1] * len(stars)))
 for k, s in enumerate(stars):

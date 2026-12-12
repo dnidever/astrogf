@@ -1,15 +1,15 @@
 """Step 3: Gauss-Newton update from one iteration's synthesis -> state/iter{N+1}.npz and diag/iterNN_*.txt
 
-usage: python agf_solve.py ITER [--no-prune] [--broadening sun|arcturus] [--chunks I0:I1]
+usage: python agf_solve.py ITER [--no-prune] [--broadening STAR] [--chunks I0:I1]
 
 Model of an observed pixel (star s, chunk c):  M = (a0 + a1 x) * [G_s * B](lambda / (1 + v/c))
   B   = sum_k w_k base_k                (corner-interpolated synthesis, current parameters)
   G_s = Gaussian broadening (STARS fwhm)
   dM/dtheta_p = (a0 + a1 x) * [G_s * R_p](...),  R_p = (run - base_jac) / delta on p's influence interval
-  dM/dA_X (Arcturus abundance of element X) ~ sum of the gf responses of X's active families (line opacity
+  dM/dA_sX (abundance of element X in star s, fit_abund stars) ~ sum of the gf responses of X's active families (line opacity
           ~ N_X gf for trace species; the small effect on electrons/continuum is ignored)
 Local parameters per chunk: gf / damping offsets of its families, and per star (v, a0, a1). Global: the free
-Arcturus abundances. Solved with the Schur complement: global step from sum_c (A_gg - A_gl A_ll^-1 A_lg), then
+per-star abundances (Sun fixed: it sets the gf scale). Solved with the Schur complement: global step from sum_c (A_gg - A_gl A_ll^-1 A_lg), then
 each chunk's local step. Priors: Gaussian on every line parameter (centre 0 = starting list), velocity, abundance;
 hard bounds by an active-set re-solve; per-iteration step limits (MAXSTEP).
 Pruning (first iteration with a Jacobian): parameters whose data-only sigma exceeds SENS_MAX_SIG are frozen,
@@ -23,12 +23,27 @@ CL = 299792.458
 
 
 def load_state(it):
-    return dict(np.load(C.STATEDIR + "iter{:02d}.npz".format(it)))
+    """state of iteration it; older states (one Arcturus abundance vector, two stars) are converted"""
+    st = dict(np.load(C.STATEDIR + "iter{:02d}.npz".format(it)))
+    nz = len(st["abu_z"])
+    if "abu_val" in st and "abu_val_arcturus" not in st:
+        st["abu_val_arcturus"], st["abu_free_arcturus"] = st.pop("abu_val"), st.pop("abu_free")
+    for s in C.ABU_STARS:
+        st.setdefault("abu_val_" + s, np.zeros(nz)); st.setdefault("abu_free_" + s, np.zeros(nz, bool))
+    nc = len(DATA.ch["c0"])
+    for s in C.STARS:
+        st.setdefault("vel_" + s, np.full(nc, C.STARS[s]["vsys"]))
+    return st
+
+
+def glob_list(st):
+    """global (abundance) parameters: [(star, Z)], fit_abund stars in STARS order"""
+    return [(s, int(z)) for s in C.ABU_STARS for z in st["abu_z"]]
 
 
 class Data:
     def __init__(self):
-        self.fam = dict(np.load(C.SETUPDIR + "families.npz"))
+        self.fam = C.load_families()
         self.ch = dict(np.load(C.SETUPDIR + "chunks.npz"))
         self.obs = {s: dict(np.load(C.OBSDIR + s + ".npz")) for s in C.STARS
                     if os.path.exists(C.OBSDIR + s + ".npz")}
@@ -72,6 +87,8 @@ def responses(it, st, c, star, run):
                  val=np.concatenate([R[p][2] for p in pid]) if len(pid) else np.zeros(0, np.float32))
         return R
     jf = C.RUNDIR + "iter{:02d}/jac_{}_c{:04d}.npz".format(int(st["jac_iter"]), star, c)
+    if int(st["jac_iter"]) < 0 or not os.path.exists(jf):
+        return {}                                   # no Jacobian yet (base-only test run): residuals only
     z = np.load(jf)
     R, o = {}, 0
     for p, i0, i1 in zip(z["pid"], z["i0"], z["i1"]):
@@ -83,14 +100,15 @@ def obs_window(star, f0, f1):
     o = DATA.obs[star]
     i0, i1 = np.searchsorted(o["wave"], [f0, f1])
     w, f, ok = o["wave"][i0:i1], o["flux"][i0:i1].astype(float), o["ok"][i0:i1]
-    wt = np.full(len(w), 1.0 / (C.STARS[star]["sigma"]**2 + C.STARS[star]["floor"]**2))
+    sg = o["sigma"][i0:i1].astype(float) if "sigma" in o and C.STARS[star]["sigma"] <= 0 else C.STARS[star]["sigma"]
+    wt = np.full(len(w), 1.0) / (sg**2 + C.STARS[star]["floor"]**2)
     if C.PER_ANGSTROM and len(w) > 2:
         wt *= np.clip(np.gradient(w), 0, 5*C.REF_DLAM) / C.REF_DLAM
     return w[ok], f[ok], wt[ok]
 
 
-def star_block(it, st, c, star, pids_all, zlist, fwhm=None):
-    """Per-star pieces for chunk c. Returns dict with J (npix x [pids_all + 3 nuisance]), Jg (npix x len(zlist)),
+def star_block(it, st, c, star, pids_all, gl, fwhm=None):
+    """Per-star pieces for chunk c. Returns dict with J (npix x [pids_all + 3 nuisance]), Jg (npix x len(gl)),
     r, wt, v0 or None if no data."""
     rf = C.RUNDIR + "iter{:02d}/{}_c{:04d}.npz".format(it, star, c)
     if not os.path.exists(rf) or star not in DATA.obs:
@@ -162,28 +180,30 @@ def star_block(it, st, c, star, pids_all, zlist, fwhm=None):
     J[:, -3] = -cont * np.interp(lm, wave, dB) * lm / CL     # velocity (km/s)
     J[:, -2] = m                                               # a0
     J[:, -1] = x * m                                           # a1
-    Jg = np.zeros((len(ow), len(zlist)))
+    Jg = np.zeros((len(ow), len(gl)))
     if s["fit_abund"]:
         Z = np.floor(DATA.fam["code"][st["p_fam"][pids_all]] + 1e-6).astype(int)
         gfm = st["p_type"][pids_all] == 0
-        for iz, z in enumerate(zlist):
+        for iz, (gs, z) in enumerate(gl):
+            if gs != star:
+                continue
             sel = np.where(gfm & (Z == z) & np.isin(pids_all, list(R)))[0]
             if len(sel):
                 Jg[:, iz] = J[:, sel].sum(axis=1)
     return dict(J=J, Jg=Jg, r=r, wt=owt, v=v, nmask=int((owt == 0).sum()), have=np.array([p in R for p in pids_all]), npix=len(ow), w=ow, f=of)
 
 
-def chunk_system(it, st, c, zlist, prune):
+def chunk_system(it, st, c, gl, prune):
     """Normal-equation pieces of chunk c (local = line params + 3 nuisance per star)."""
     pids = np.where(st["p_active"] & (DATA.fam["chunk"][st["p_fam"]] == c))[0]
-    blocks = {s: star_block(it, st, c, s, pids, zlist) for s in C.STARS}
+    blocks = {s: star_block(it, st, c, s, pids, gl) for s in C.STARS}
     blocks = {s: b for s, b in blocks.items() if b is not None}
     if not blocks or len(pids) == 0:
         return None
     nl = len(pids)
     stars = list(blocks)
     n = nl + 3 * len(stars)
-    ng = len(zlist)
+    ng = len(gl)
 
     def assemble(keep):
         A = np.zeros((n, n)); Ag = np.zeros((n, ng)); Agg = np.zeros((ng, ng)); b = np.zeros(n); bg = np.zeros(ng)
@@ -304,17 +324,17 @@ def main():
     global DUMP, DRY
     DUMP, DRY = arg.dump, arg.dry
     if arg.broadening:
-        broadening(it, arg.broadening, np.arange(1.0, 9.01, 0.5) if arg.broadening == "arcturus"
-                   else np.arange(0.5, 5.01, 0.25))
+        broadening(it, arg.broadening, np.arange(0.5, 5.01, 0.25) if arg.broadening == "sun"
+                   else np.arange(1.0, 14.01, 0.5))
         return
     st = load_state(it)
     first_jac = not bool(st["pruned"]) and not arg.no_prune
-    zlist = [int(z) for z in st["abu_z"]] if C.STARS["arcturus"]["fit_abund"] else []
+    gl = glob_list(st)
     nc = len(DATA.ch["c0"])
     c0, c1 = (0, nc) if arg.chunks is None else map(int, arg.chunks.split(":"))
     systems = []
     for c in range(c0, c1):
-        S = chunk_system(it, st, c, zlist, first_jac)
+        S = chunk_system(it, st, c, gl, first_jac)
         if S is not None:
             systems.append(S)
     print(len(systems), "chunks with data", flush=True)
@@ -323,22 +343,25 @@ def main():
     for S in systems:
         new["p_active"][S["pids"][S["frozen"]]] = False
     Zp = np.floor(DATA.fam["code"][st["p_fam"]] + 1e-6).astype(int)
-    if zlist:
+    gval = np.array([st["abu_val_" + s][list(st["abu_z"]).index(z)] for s, z in gl])
+    if gl:
         cnt = []
-        for z in zlist:
+        for s, z in gl:
             n = 0
             for S in systems:
-                if "arcturus" in S["have"]:
-                    m = S["keep"] & S["have"]["arcturus"] & (Zp[S["pids"]] == z) & (st["p_type"][S["pids"]] == 0)
+                if s in S["have"]:
+                    m = S["keep"] & S["have"][s] & (Zp[S["pids"]] == z) & (st["p_type"][S["pids"]] == 0)
                     n += int(m.sum())
             cnt.append(n)
-        free = (np.array(cnt) >= C.ABU_MIN_FAM) & ~np.isin(zlist, C.ABU_FIXED)
-        new["abu_free"] = free
+        free = (np.array(cnt) >= C.ABU_MIN_FAM) & ~np.isin([z for _, z in gl], C.ABU_FIXED)
+        nz = len(st["abu_z"])
+        for k, s in enumerate(C.ABU_STARS):
+            new["abu_free_" + s] = free[k * nz:(k + 1) * nz]
     else:
         free = np.zeros(0, bool)
     fz = np.where(free)[0]
     # global (abundance) step via Schur complement
-    dg = np.zeros(len(zlist))
+    dg = np.zeros(len(gl))
     if len(fz):
         Sg = np.zeros((len(fz), len(fz))); sg = np.zeros(len(fz))
         for S in systems:
@@ -347,10 +370,12 @@ def main():
             Sg += S["Agg"][np.ix_(fz, fz)] - Ag.T @ X[:, :-1]
             sg += S["bg"][fz] - Ag.T @ X[:, -1]
         Sg += np.eye(len(fz)) / C.ABU_PRIOR_SIG**2
-        sg -= st["abu_val"][fz] / C.ABU_PRIOR_SIG**2
+        sg -= gval[fz] / C.ABU_PRIOR_SIG**2
         d = np.clip(np.linalg.solve(Sg, sg), -C.MAXSTEP["abu"], C.MAXSTEP["abu"])
         dg[fz] = d
-        new["abu_val"] = st["abu_val"] + dg
+        nz = len(st["abu_z"])
+        for k, s in enumerate(C.ABU_STARS):
+            new["abu_val_" + s] = st["abu_val_" + s] + dg[k * nz:(k + 1) * nz]
         cov = np.linalg.inv(Sg)
     os.makedirs(C.ROOT + "diag", exist_ok=True)
     sfx = "_dry" if DRY else ""
@@ -399,18 +424,21 @@ def main():
             print("{:9s} chi2/npix (before step) {:.4f}  ~rms {:.4f}  npix {}".format(
                 s, ch2 / n, np.sqrt(ch2 / n / (1 / (C.STARS[s]["sigma"]**2 + C.STARS[s]["floor"]**2))), n))
     if len(fz):
-        print("Arcturus abundances (offset from start, sigma):")
+        print("abundances (offset from start, sigma):")
         for k, i in enumerate(fz):
-            print("  Z={:2d} {:+.3f} (+-{:.3f}) step {:+.3f}".format(zlist[i], new["abu_val"][i],
-                                                                     np.sqrt(cov[k, k]), dg[i]))
+            s, z = gl[i]
+            print("  {:9s} Z={:2d} {:+.3f} (+-{:.3f}) step {:+.3f}".format(s, z, gval[i] + dg[i], np.sqrt(cov[k, k]),
+                                                                          dg[i]))
     if first_jac:
         new["pruned"] = True
         a0 = st["p_active"].sum(); a1 = new["p_active"].sum()
         print("pruned {} of {} parameters -> {} active".format(a0 - a1, a0, a1))
         # sensitivity vs proxy, to tune PROXY_MIN
         with open(C.ROOT + "diag/iter{:02d}_proxy.txt".format(it), "w") as f:
-            for s, key in (("sun", "p_sun"), ("arcturus", "p_arc")):
-                pr = DATA.fam[key][st["p_fam"]]
+            for s in C.STARS:
+                if "p_" + s not in DATA.fam:
+                    continue
+                pr = DATA.fam["p_" + s][st["p_fam"]]
                 for lo in np.arange(-16, -8, 0.5):
                     m = (pr >= lo) & (pr < lo + 0.5) & (st["p_type"] == 0) & st["p_active"]
                     if m.sum():

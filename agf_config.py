@@ -1,4 +1,5 @@
-"""Configuration for the astrophysical log gf / vdW damping calibration (Jacobian least squares, Sun + Arcturus).
+"""Configuration for the astrophysical log gf / vdW damping calibration (Jacobian least squares, Sun + Arcturus +
+further FTS benchmark stars: Aldebaran, eps Eri). AGF_STARS (comma list) selects the stars of a run.
 
 Everything tunable lives here. Site paths come from AGF_* environment variables (see below). See README.md for the method and the pipeline steps.
 """
@@ -37,11 +38,11 @@ SUBLIST_PAD = 250.0                   # lines within this distance of the synthe
 # ---------------------------------------------------------------- line families and candidate selection
 FAM_DE = 0.5                          # cm-1: lines with same species and E_low/E_up within this are one family
 FAM_DW = 2.0                          # A: (HFS / isotope components move together)
-PROXY_MIN = {"sun": -14.3, "arcturus": -14.0}  # candidate threshold on the strength proxy (agf_setup.proxy);
+PROXY_MIN = None                               # per star (STARS proxy_min), filled below: candidate threshold on the strength proxy (agf_setup.proxy);
                                                # rough guesses for depth ~0.003 (Sun) / ~0.01 (Arcturus), kept
                                                # generous: iteration 0 prunes insensitive params. Check with the
                                                # pilot (agf_solve prints sensitivity vs proxy).
-STRONG_PROXY = {"sun": -12.0, "arcturus": -12.0}  # families above this in a star that sees them get a damping param
+STRONG_PROXY = None                   # per star (STARS strong_proxy), filled below: families above this in a star that sees them get a damping param
 HALF_GF = 0.8                         # A: influence half-width of a gf perturbation beyond the family's extent
 HALF_DMP = 3.0                        # A: same for a damping perturbation (wings)
 COLOR_GAP = 0.3                       # A: extra gap between influence intervals sharing one synspec run
@@ -59,15 +60,15 @@ DMP_PRIOR_SIG = 0.5                   # soft prior on Delta log gamma6 around th
                                       # first fit held damping ~0.1 dex low vs DR17)
 DMP_BOUNDS = (-1.0, 1.0)
 PRIOR_OVERRIDE = SETUPDIR + "prior_override.txt"   # optional: wave(A) code sigma lo hi  (e.g. 2x NIST grade)
-ABU_PRIOR_SIG = 0.15                  # Arcturus per-element abundance prior (dex) around the starting value
+ABU_PRIOR_SIG = 0.15                  # per-star, per-element abundance prior (dex) around the starting value
 ABU_FIXED = [6, 7, 8]                 # C, N, O: set by molecules (Smith+13), never freed
-ABU_MIN_FAM = 5                       # free an Arcturus abundance only if >= this many active gf families
+ABU_MIN_FAM = 5                       # free a star's abundance (fit_abund stars) only if >= this many active gf families
 VEL_PRIOR_SIG = 0.5                   # km/s, per-chunk velocity shift prior around the star's systemic value
 SENS_MAX_SIG = {"gf": 0.3, "dmp": 0.3}   # prune a parameter if its data-only sigma exceeds this (dex)
 RHO_TIE = 0.95                        # |correlation| above which the weaker of two parameters is frozen
 LM_DAMP = 1e-3                        # Levenberg-Marquardt damping (fraction of the diagonal)
 DEEP_CORE = 0.5                       # pixels where the model (normalized) is below this are not fit
-MASK_RESID = {"sun": 0.03, "arcturus": 0.05}   # mask |resid| above this where no parameter acts
+MASK_RESID = None                     # per star (STARS mask_resid), filled below: mask |resid| above this where no parameter acts
 MAXSTEP = {"gf": 0.5, "dmp": 0.3, "abu": 0.15}   # per-iteration step limits (dex)
 
 # ---------------------------------------------------------------- stars
@@ -90,6 +91,9 @@ def _bilin(t, g, t0, t1, g0, g1, z, a, pp):
 ARC_XH = {11: -0.41, 12: -0.15, 13: -0.18, 14: -0.19, 19: -0.32, 20: -0.41, 21: -0.29, 22: -0.28, 23: -0.32,
           24: -0.57, 25: -0.73, 26: -0.52, 27: -0.43, 28: -0.46, 30: -0.30}
 ARC_CNO = {6: 7.96, 7: 7.64, 8: 8.64}
+# Aldebaran: Gaia FGK benchmark (Heiter+2015 Teff/logg, Jofre+2014 [Fe/H], vmic); CNO Tsuji 2008 (H/K/L-band CO,
+# CN, OH; 12C/13C ~ 10, close to Arcturus's, so Arcturus's molecular list is used).
+ALD_CNO = {6: 8.38, 7: 8.05, 8: 8.79}
 
 STARS = {
     "sun": dict(
@@ -102,7 +106,10 @@ STARS = {
         fwhm=4.25,                    # km/s Gaussian (macroturbulence + FTS): weak-line scan at iter 7 (all lines at iter 0: 4.5)
         vsys=0.3,                     # km/s prior centre for the chunk velocity (grav. redshift - conv. blueshift)
         sigma=0.002, floor=0.005,     # noise and model-error floor (normalized flux) -> pixel weight
-        fit_abund=False),
+        fit_abund=False, xh={}, cno={},
+        proxy_t=(5000.0, 1.0),        # (T, log Pe) of a representative line-forming layer (agf_setup.proxy)
+        proxy_min=-14.3, strong_proxy=-12.0, mask_resid=0.03,
+        feat=(0.015, 0.06, 0.003)),   # rescue / missing: (feature threshold, line match tolerance A, depth at proxy_min)
     "arcturus": dict(
         corners=_bilin(4286, 1.66, 4250, 4500, 1.5, 2.0, -0.5, 0.25, False),
         jac_corner=0,                 # 4250/1.5 has the largest weight (0.58)
@@ -113,28 +120,87 @@ STARS = {
         fwhm=5.0,                     # weak-line scan at iter 7 (all lines at iter 0: 6.5)
         vsys=0.0,                     # obs already shifted by V0 = 82.0 km/s (agf_obs.py)
         sigma=0.005, floor=0.010,
-        fit_abund=True),
+        fit_abund=True, xh=ARC_XH, cno=ARC_CNO,
+        proxy_t=(4286.0, 0.0), proxy_min=-14.0, strong_proxy=-12.0, mask_resid=0.05,
+        feat=(0.03, 0.10, 0.01)),
+    "aldebaran": dict(                # Mayall FTS archive (agf_fts_reduce.py): mostly 14300-18170 A, S/N ~230
+        corners=_bilin(3927, 1.11, 3900, 4000, 1.0, 1.5, -0.25, 0.0, False),
+        jac_corner=0,                 # 3900/1.0: weight 0.58
+        mh=-0.37, am=0.0, vmicro=1.63,
+        mu1=False,
+        molists=[_env("AGF_ARCMOL", "~/turbo/arcturus/gfMOLarc.20.11"), LD+"gfTiO.20.11", LD+"H2O-8.20.11"],
+        dw=-0.02,
+        fwhm=8.0,                     # 6 km/s instrumental + macroturbulence: guess. The weak-line scan is not usable at iter 0 (too few unblended weak lines; best at the 1 km/s grid edge)
+        vsys=0.0,                     # obs in the rest frame (CCF against Arcturus)
+        sigma=0.0, floor=0.010,       # sigma 0: per-pixel noise from the obs file
+        fit_abund=True, xh={}, cno=ALD_CNO,
+        proxy_t=(3927.0, -0.2), proxy_min=-14.0, strong_proxy=-12.0, mask_resid=0.05,
+        feat=(0.03, 0.10, 0.01)),
+    "epseri": dict(                   # Mayall FTS archive: mostly 14960-17000 A, S/N ~125
+        corners=_bilin(5076, 4.61, 5000, 5250, 4.5, 5.0, 0.0, 0.0, True),
+        jac_corner=0,                 # 5000/4.5: weight 0.53
+        mh=-0.09, am=0.0, vmicro=1.14,
+        mu1=False,
+        molists=[LD+"gfMOLsun.20.11"],
+        dw=-0.01,
+        fwhm=8.5,                     # 6 km/s instrumental + v sin i + macroturbulence: weak-line scan, base-only iter 0
+        vsys=0.0,                     # obs in the rest frame (CCF against the Sun)
+        sigma=0.0, floor=0.008,
+        fit_abund=True, xh={}, cno={},
+        proxy_t=(4600.0, 1.2), proxy_min=-14.0, strong_proxy=-12.0, mask_resid=0.04,
+        feat=(0.03, 0.08, 0.008)),
 }
+ALL_STARS = STARS
+STARS = {k: ALL_STARS[k] for k in os.environ.get("AGF_STARS", "sun,arcturus,aldebaran,epseri").split(",") if k}
+PROXY_MIN = {k: v["proxy_min"] for k, v in ALL_STARS.items()}
+STRONG_PROXY = {k: v["strong_proxy"] for k, v in ALL_STARS.items()}
+MASK_RESID = {k: v["mask_resid"] for k, v in ALL_STARS.items()}
+ABU_STARS = [k for k in STARS if STARS[k]["fit_abund"]]   # stars with free per-element abundances
+
+
+def load_families(fn=None):
+    """families.npz as a dict; older files (p_sun/p_arc, c_sun/c_arc) get the per-star keys p_STAR / c_STAR"""
+    import numpy as np
+    fam = dict(np.load(fn or SETUPDIR + "families.npz"))
+    for old, new in (("sun", "sun"), ("arc", "arcturus")):
+        for k in "pc":
+            if k + "_" + old in fam and k + "_" + new not in fam:
+                fam[k + "_" + new] = fam[k + "_" + old]
+    return fam
+
+
+def state_abund(st, star):
+    """{Z: offset} of a star's fitted abundances in a state (older states: abu_val is Arcturus's)"""
+    if not ALL_STARS[star]["fit_abund"]:
+        return {}
+    key = "abu_val_" + star
+    if key in st:
+        val = st[key]
+    elif star == "arcturus" and "abu_val" in st:
+        val = st["abu_val"]
+    else:
+        return {}
+    return {int(z): float(v) for z, v in zip(st["abu_z"], val) if v != 0.0}
 PER_ANGSTROM = True                   # weight pixels by their spacing (dense FTS sampling doesn't buy extra weight)
 REF_DLAM = 0.01                       # A: reference spacing for PER_ANGSTROM
 
 
 def abundances(star, abu_offsets=None):
-    """log eps array (99 elements) for a star; abu_offsets = {Z: dex} from the fit (Arcturus)."""
+    """log eps array (99 elements) for a star; abu_offsets = {Z: dex} from the fit (fit_abund stars)."""
     import sys
     sys.path.insert(0, SYNPY)
     import numpy as np
     from synspec import atomic
     sol = atomic.solar().copy()
     ab = sol.copy()
-    s = STARS[star]
-    if star == "arcturus":
+    s = ALL_STARS[star]
+    if star != "sun":
         ab[2:] += s["mh"]
         for z in [8, 10, 12, 14, 16, 18, 20, 22]:
             ab[z-1] += s["am"]
-        for z, v in ARC_XH.items():
+        for z, v in s["xh"].items():
             ab[z-1] = sol[z-1] + v
-        for z, v in ARC_CNO.items():
+        for z, v in s["cno"].items():
             ab[z-1] = v
     if abu_offsets:
         for z, v in abu_offsets.items():
