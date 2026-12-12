@@ -52,6 +52,9 @@ Arcturus at those abundances.
 | `agf_apply.py` | writes the calibrated full list (`.11` + `.00` + change table); `--average N`, `--dmp-species` |
 | `agf_compare_dr17.py` | per-species comparison of the fitted offsets with APOGEE DR17's adjustments |
 | `agf_plot.py` | plots a chunk dump (`agf_solve.py --chunks I:J --dump --dry`) |
+| `agf_qa.py` | QA report: `python agf_qa.py ITER --ref 0` → `diag/qa_iterNN/index.html`, one plot per chunk (all stars), the chunk table, and per-line starting / changed gf and γ6 (also `lines.csv`) |
+| `agf_slider.py` | interactive what-if page: `python agf_slider.py ITER [--chunks I:J] [--inline]` → `diag/slider_iterNN/`. Sliders for each fitted line's gf / damping and each star's free abundances redraw all stars' models from the fit's own Jacobian (linear, or curve of growth where opacity scales as 10^Δ); "Copy changes" gives JSON for `agf_try.py`. Without `--inline` it loads `data/cNNNN.json` (serve the directory); with it, one self-contained file (~60 kB per chunk) |
+| `agf_try.py` | exact check of slider changes: `python agf_try.py changes.json` re-synthesizes the affected chunks with synspec (scratch dir, nothing in runs/ or state/ is touched) → `diag/try/try_cNNNN.png` with fit, exact and slider models, and the rms of each |
 | `agf_iter.sbatch` | one iteration (run + solve) on one node |
 | `agf_chain.sbatch` | several iterations in one job: `sbatch agf_chain.sbatch - "8:jac 9:base 10:jac"` |
 
@@ -99,3 +102,7 @@ Test on a few chunks with `--chunks I0:I1` (passed through to both run and solve
 - `diag/iterNN_chunks.txt`: χ²/pixel and velocity per chunk and star.
 - `diag/iterNN_params.txt`: every parameter's value, step and data-only σ.
 - The fitted abundances of each star are printed in the job log.
+- `diag/qa_iterNN/index.html` (`agf_qa.py`): browse every chunk's fit, with the line table.
+- `diag/slider_iterNN/index.html` (`agf_slider.py`): move single lines and see all stars respond. The linear model is good to
+  ~0.2% of the continuum for ±0.3 dex on a moderate line, the curve-of-growth form better for decreases; a line that the fit
+  computed no derivative for in some star (too weak or not covered there) shows no effect in that star's panel (flagged).

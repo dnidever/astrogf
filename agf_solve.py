@@ -190,7 +190,8 @@ def star_block(it, st, c, star, pids_all, gl, fwhm=None):
             sel = np.where(gfm & (Z == z) & np.isin(pids_all, list(R)))[0]
             if len(sel):
                 Jg[:, iz] = J[:, sel].sum(axis=1)
-    return dict(J=J, Jg=Jg, r=r, wt=owt, v=v, nmask=int((owt == 0).sum()), have=np.array([p in R for p in pids_all]), npix=len(ow), w=ow, f=of)
+    return dict(J=J, Jg=Jg, r=r, wt=owt, v=v, nmask=int((owt == 0).sum()), have=np.array([p in R for p in pids_all]), npix=len(ow), w=ow, f=of,
+                cont=cont, m=m)
 
 
 def chunk_system(it, st, c, gl, prune):
