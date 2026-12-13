@@ -1,10 +1,11 @@
 """Fit a star's atmospheric parameters (Teff, log g, [M/H], vmicro) with the line list and relative abundances fixed.
 
-usage: python agf_starfit.py STAR ITER NCPU [--chunks I0:I1] [--teff 3700,3800,...] [--logg ...] [--mh ...]
-                             [--vmicro ...] [--every N] [--out NPZ]
+usage: python agf_starfit.py STAR ITER NCPU [--chunks I0:I1] [--teff=3700,3800,...] [--logg=...] [--mh=...]
+                             [--vmicro=...] [--dc=...] [--dn=...] [--do=...] [--every N] [--out NPZ]
 For every grid point (MARCS model at Teff / log g / z = [M/H], alpha 0, the star's geometry), synthesizes the
 chunks with the line list of state ITER (gf / damping offsets as fitted) and the star's abundances with:
-  all elements scaled by [M/H] (atmosphere and abundances together), the star's fixed CNO (log eps) and [X/H] from STARS,
+  all elements scaled by [M/H] (atmosphere and abundances together), the star's CNO (log eps) from STARS plus the grid
+  offsets dC / dN / dO (dex; default 0), [X/H] from STARS,
   and NO fitted abundance offsets.
 Each chunk is broadened (STARS fwhm), fitted for velocity and a linear continuum only, and compared with the atlas.
 chi2 is summed over chunks with (a) all pixels and (b) pixels where the reference model (the grid point nearest the
@@ -26,17 +27,24 @@ CL = 299792.458
 G = {}
 
 
-def model_star(star, t, g, z, vt):
-    s = dict(C.ALL_STARS[star])
+BASE = {k: dict(v) for k, v in C.ALL_STARS.items()}             # pristine copies: task() overwrites C.ALL_STARS[star]
+
+
+def model_star(star, t, g, z, vt, dc=0.0, dn=0.0, do=0.0):
+    s = dict(BASE[star])                                       # never the (patched) C.ALL_STARS entry: offsets would accumulate
     pp = os.path.basename(s["corners"][0][0]).startswith("p")
-    s.update(corners=[(C._marcs(int(t), float(g), float(z), 0.0, pp), 1.0)], mh=float(z), vmicro=float(vt))
+    cno = dict(s["cno"])
+    for zz, d in ((6, dc), (7, dn), (8, do)):
+        if zz in cno:
+            cno[zz] = cno[zz] + float(d)
+    s.update(corners=[(C._marcs(int(t), float(g), float(z), 0.0, pp), 1.0)], mh=float(z), vmicro=float(vt), cno=cno)
     return s
 
 
 def task(job):
-    k, (t, g, z, vt), c = job
+    k, p, c = job
     star = G["star"]
-    s = model_star(star, t, g, z, vt)
+    s = model_star(star, *p)
     if not os.path.exists(s["corners"][0][0]):
         return k, c, None
     C.ALL_STARS[star] = s; C.STARS[star] = s
@@ -111,6 +119,7 @@ def main():
     ap.add_argument("--logg", default="0.5,1.0,1.5,2.0")
     ap.add_argument("--mh", default="-0.5,-0.25,0.0")
     ap.add_argument("--vmicro", default=None)
+    ap.add_argument("--dc", default="0"); ap.add_argument("--dn", default="0"); ap.add_argument("--do", default="0")
     ap.add_argument("--out", default=None)
     arg = ap.parse_args()
     star, it = arg.star, arg.iter
@@ -130,7 +139,8 @@ def main():
             obs[c] = (ow, of, owt)
     chunks = sorted(obs)
     fl = lambda q: [float(x) for x in q.split(",")]
-    grid = list(itertools.product(fl(arg.teff), fl(arg.logg), fl(arg.mh), fl(arg.vmicro) if arg.vmicro else [s0["vmicro"]]))
+    grid = list(itertools.product(fl(arg.teff), fl(arg.logg), fl(arg.mh), fl(arg.vmicro) if arg.vmicro else [s0["vmicro"]],
+                                  fl(arg.dc), fl(arg.dn), fl(arg.do)))
     print("{}: {} models x {} chunks = {} syntheses (line list of iteration {}, no abundance offsets)".format(
         star, len(grid), len(chunks), len(grid) * len(chunks), it), flush=True)
     os.makedirs(C.WORKDIR, exist_ok=True)
@@ -153,31 +163,34 @@ def main():
     tref = sum(w * float(os.path.basename(m)[1:5]) for m, w in s0["corners"])
     gref = sum(w * float(os.path.basename(m).split("_g")[1][:4]) for m, w in s0["corners"])
     d = ((P[:, 0] - tref) / 100) ** 2 + ((P[:, 1] - gref) / 0.5) ** 2 + ((P[:, 2] - s0["mh"]) / 0.25) ** 2 + (P[:, 3] - s0["vmicro"]) ** 2
+    d = d + P[:, 4] ** 2 + P[:, 5] ** 2 + P[:, 6] ** 2
     ref = int(np.argmin(d))
     chi_all = np.zeros(len(ok)); chi_m = np.zeros(len(ok)); npx = 0; npm = 0
-    for c in chunks:
+    chi_c = np.zeros((len(ok), len(chunks))); npm_c = np.zeros(len(chunks), int)
+    for jc, c in enumerate(chunks):
         wt = obs[c][2]
         good = np.abs(RES[(ok[ref], c)]) < 0.10
-        npx += len(wt); npm += good.sum()
+        npx += len(wt); npm += good.sum(); npm_c[jc] = good.sum()
         for i, k in enumerate(ok):
             r = RES[(k, c)]
-            chi_all[i] += np.sum(wt * r * r); chi_m[i] += np.sum((wt * r * r)[good])
+            chi_all[i] += np.sum(wt * r * r); chi_m[i] += np.sum((wt * r * r)[good]); chi_c[i, jc] = np.sum((wt * r * r)[good])
     rms = np.array([np.sqrt(np.mean(np.concatenate([RES[(k, c)] for c in chunks]) ** 2)) for k in ok])
     print("reference model (nearest the configured {:.0f} / {:.2f} / {:+.2f} / {:.2f}): {}; {} of {} pixels within 0.10 of it".format(
         tref, gref, s0["mh"], s0["vmicro"], tuple(P[ref]), npm, npx))
     o = np.argsort(chi_m)
-    print("  Teff  logg   [M/H] vmicro   chi2/px(masked)  chi2/px(all)   rms(all)")
+    print("  Teff  logg   [M/H] vmicro    dC    dN    dO   chi2/px(masked)  chi2/px(all)   rms(all)")
     for i in o:
-        print("  {:5.0f} {:5.2f} {:+6.2f} {:5.2f}   {:12.3f}   {:12.3f}   {:7.4f}{}".format(
+        print("  {:5.0f} {:5.2f} {:+6.2f} {:5.2f} {:+5.2f} {:+5.2f} {:+5.2f}   {:12.3f}   {:12.3f}   {:7.4f}{}".format(
             *P[i], chi_m[i] / npm, chi_all[i] / npx, rms[i], "   <- reference" if i == ref else ""))
     for nm, chi in (("masked", chi_m), ("all", chi_all)):
         q = quadmin(P, chi)
         if q:
-            print("quadratic minimum ({} pixels): Teff {:.0f}  logg {:.2f}  [M/H] {:+.2f}  vmicro {:.2f}  {}".format(
+            print("quadratic minimum ({} pixels): Teff {:.0f}  logg {:.2f}  [M/H] {:+.2f}  vmicro {:.2f}  dC {:+.2f}  dN {:+.2f}  dO {:+.2f}  {}".format(
                 nm, *q[0], "" if q[1] else "(not a minimum: surface not convex, use the grid minimum)"))
     out = arg.out or C.ROOT + "diag/starfit_{}.npz".format(star)
     os.makedirs(os.path.dirname(out), exist_ok=True)
-    np.savez(out, params=P, chi_masked=chi_m, chi_all=chi_all, rms=rms, npix_masked=npm, npix=npx, chunks=chunks, ref=ref)
+    np.savez(out, params=P, chi_masked=chi_m, chi_all=chi_all, rms=rms, npix_masked=npm, npix=npx, chunks=chunks, ref=ref,
+             chi_chunk=chi_c, npix_chunk=npm_c, cols=np.array(["teff", "logg", "mh", "vmicro", "dC", "dN", "dO"]))
     print("wrote", out)
 
 

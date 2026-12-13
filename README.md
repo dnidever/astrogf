@@ -38,6 +38,51 @@ gf and damping separate because gf sets the core and strength, while damping set
 (known abundances), Arcturus's abundances are free per element, and lines invisible in the Sun are calibrated in
 Arcturus at those abundances.
 
+## Calibration strategy: the Sun as the anchor, then alternate stars and line list
+The line list and the non-solar stars' parameters depend on each other. A gf calibrated against a star with wrong
+parameters absorbs that error, and a star's parameters fitted with wrong gf absorb those errors. Taking the stars'
+parameters from the literature makes the calibration depend on other analyses (other codes, models, line lists,
+solar scales). The calibration is therefore staged so that the Sun is the only fixed input:
+
+| step | what is fitted | what is held fixed | how |
+|---|---|---|---|
+| **0. Sun only** | gf and damping of every family the Sun constrains | the Sun: Teff, log g, abundances (the solar scale) | the pipeline with `AGF_STARS=sun`, starting from the raw list |
+| **1. stars** | for each other star: [M/H] of the model atmosphere, vmicro, C/N/O, per-element abundances, broadening; Teff and log g with priors | the line list | `agf_starfit.py` (re-synthesis with MARCS models) |
+| **2. line list** | gf and damping with all stars; per-element abundances (free per star, as in every iteration) | the Sun; the other stars' atmospheres from step 1 | the pipeline with all stars |
+| **3. repeat 1–2** | until converged | | |
+
+Notes:
+- **What the Sun can and cannot fix (step 0).** With the solar abundances fixed, a line's gf is fully determined in
+  the Sun (gf and abundance are degenerate only in a single star with free abundances). Damping is constrained only
+  by the wings of strong solar lines; for weak lines it has no effect, so it is left at its start value. Blends
+  constrain only the summed strength of their components, and lines too weak in the Sun are not constrained at
+  all; they stay at their raw values (priors), to be fixed by the giants in step 2, where other temperatures change
+  relative line strengths. The rescue list for step 0 keeps only lines rescued because of the Sun.
+- **Teff and log g** of the benchmark stars come from interferometric diameters + bolometric flux and from
+  mass and radius, which are more fundamental than anything an H-band spectrum gives: they enter step 1 as
+  Gaussian priors (about ±50–80 K, ±0.1–0.2 dex), not as free parameters. Spectroscopic Teff in the infrared is
+  weakly constrained and degenerate with excitation-dependent gf errors.
+- **[M/H], vmicro, C, N, O and the abundances** are model-dependent spectroscopic quantities, so they are fitted
+  with this code, line list and atmospheres rather than taken from the literature. [M/H] sets the model
+  atmosphere, so it must be consistent with the fitted abundances.
+- **Iteration.** Per-element abundances stay in every line-list solve (they are cheap there). The outer loop
+  updates only the atmosphere-level parameters, which need re-synthesis, every few line-list iterations, with
+  damped steps (about half the indicated change). Convergence: every star's parameters change by less than
+  ~0.02 dex ([M/H], CNO) and 0.05 km/s (vmicro) between outer iterations and the gf no longer drift. Starting
+  a star from two different points (literature and grid minimum) and reaching the same answer checks that the
+  result is set by the data.
+- **Solar abundance scale**: Grevesse, Asplund & Sauval (2007), from synspec's `atomic.solar()` (the scale of the
+  MARCS 2008 grid). Because the solar abundances are fixed and gf are calibrated against them, an error in a solar
+  abundance moves that element's gf, and other stars' [X/H] are effectively differential to the Sun. The
+  calibrated gf are tied to this scale: with another solar scale, shift each element's gf by the difference in its
+  solar abundance.
+- **Limits.** A self-consistent fit makes 1D LTE and MARCS systematics consistent; it does not remove them. If
+  the models cannot reproduce a star (e.g. Aldebaran), the iteration converges to a compromise, and the residual
+  appears in the star's abundance pattern.
+
+Status: step 0 (pilot chunks 264:450) is the run `fit6s/`. `agf_starfit.py` is still a grid search with the
+relative abundances fixed; it becomes the step-1 fitter (priors on Teff and log g, free abundances) next.
+
 ## Files
 | file | what |
 |---|---|
@@ -55,6 +100,7 @@ Arcturus at those abundances.
 | `agf_qa.py` | QA report: `python agf_qa.py ITER --ref 0` → `diag/qa_iterNN/index.html`, one plot per chunk (all stars), the chunk table, and per-line starting / changed gf and γ6 (also `lines.csv`) |
 | `agf_slider.py` | interactive what-if page: `python agf_slider.py ITER [--chunks I:J] [--inline]` → `diag/slider_iterNN/`. Sliders for each fitted line's gf / damping and each star's free abundances redraw all stars' models from the fit's own Jacobian (linear, or curve of growth where opacity scales as 10^Δ); "Copy changes" gives JSON for `agf_try.py`. Without `--inline` it loads `data/cNNNN.json` (serve the directory); with it, one self-contained file (~60 kB per chunk) |
 | `agf_try.py` | exact check of slider changes: `python agf_try.py changes.json` re-synthesizes the affected chunks with synspec (scratch dir, nothing in runs/ or state/ is touched) → `diag/try/try_cNNNN.png` with fit, exact and slider models, and the rms of each |
+| `agf_starfit.py` | a star's atmosphere with the line list fixed: `python agf_starfit.py STAR ITER NCPU --teff=... --logg=... --mh=... --vmicro=... --dc=... --dn=... --do=...` synthesizes every grid point (MARCS model at Teff / log g / [M/H], all abundances scaled by [M/H], C/N/O offsets on the star's configured values), fits velocity and continuum, and prints χ² (all pixels, and pixels the reference model fits within 0.10) and a quadratic-surface minimum → `diag/starfit_STAR.npz` (also χ² per chunk). Scratch only |
 | `agf_iter.sbatch` | one iteration (run + solve) on one node |
 | `agf_chain.sbatch` | several iterations in one job: `sbatch agf_chain.sbatch - "8:jac 9:base 10:jac"` |
 
@@ -78,13 +124,26 @@ python agf_apply.py N lists/gfATOastro.19.11 --average 4 --dmp-species   # when 
 ```
 Test on a few chunks with `--chunks I0:I1` (passed through to both run and solve).
 
+The staged calibration (see "Calibration strategy") with separate `AGF_ROOT` per step:
+```
+# step 0: Sun only, raw list
+export AGF_ROOT=$PWD/fit6s AGF_STARS=sun
+python agf_setup.py --rescue fit6s/setup/rescue_sun.txt     # rescue lines with "sun" in their stars column
+sbatch --export=ALL agf_chain.sbatch - "0:jac 1:jac 2:base 3:jac 4:base 5:jac 6:base"
+# step 1: each other star against the step-0 list (N = last iteration of fit6s)
+python agf_starfit.py aldebaran N 128 --teff=... --logg=... --mh=... --vmicro=... --dc=... --dn=... --do=...
+# step 2: all stars, warm start from step 0, star parameters from step 1 in agf_config.py
+export AGF_ROOT=$PWD/fit6a AGF_STARS=sun,arcturus,aldebaran,epseri
+python agf_setup.py --init-state fit6s/state/iterN.npz --init-families fit6s/setup/families.npz
+```
+
 ## Approximations to know about
 - **Approximate Jacobian, exact residual.**
   - Responses come from one model corner (`jac_corner`), while the base spectrum is the 4-corner interpolation.
   - Responses from earlier iterations are reused with `--base-only`.
   - Both only affect the convergence rate, not where it converges. The exception is where the Jacobian is badly off.
 - **Abundances**: the Sun's are fixed (they set the gf scale); every other star with `fit_abund` has free
-  per-element abundances (C, N, O fixed: they are set by the molecules). The abundance derivative is the sum of the gf responses of that element's active families. This
+  per-element abundances (C, N, O fixed in the line-list solve: they are set by the molecules, and fitted in step 1 with `agf_starfit.py`). The abundance derivative is the sum of the gf responses of that element's active families. This
   neglects electron-donor and continuum effects and the element's weak, unparameterised lines.
 - **Molecules and H lines** are never adjusted. They are part of the base spectrum.
 - **Families** (same species and levels within 0.5 cm⁻¹, within 2 Å) move together.
