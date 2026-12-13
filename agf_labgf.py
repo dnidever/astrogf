@@ -178,14 +178,14 @@ def main():
             q = l.split()
             if l.startswith("#") or len(q) < 9 or q[4] != "gf" or q[8] != "1":
                 continue
-            fr[(round(float(q[2]), 2), round(float(q[3]), 2))] = (float(q[5]), float(q[7]))
+            fr.setdefault(round(float(q[3]), 2), []).append((float(q[2]), float(q[5]), float(q[7])))
         rev = []
         for f in list(out):
             o = out[f]
-            key = (round(float(o["wc"]), 2), round(float(codes[f]), 2))
-            if key not in fr or o["grade"] in ORDER[:ORDER.index(arg.keep_grade) + 1]:
+            cand = [x for x in fr.get(round(float(codes[f]), 2), []) if abs(x[0] - o["wc"]) < 0.01]
+            if not cand or o["grade"] in ORDER[:ORDER.index(arg.keep_grade) + 1]:
                 continue
-            val, sd = fr[key]
+            _, val, sd = min(cand, key=lambda x: abs(x[0] - o["wc"]))
             dev = val - o["d"]
             if abs(dev) > arg.nsig * o["e"] and sd < o["e"]:         # the data pin the gf, away from the lab value
                 rev.append((o, codes[f], val, sd, dev))
