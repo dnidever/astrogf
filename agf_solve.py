@@ -226,12 +226,14 @@ def chunk_system(it, st, c, gl, prune):
     if prune:
         smax = np.array([C.SENS_MAX_SIG["gf" if t == 0 else "dmp"] for t in st["p_type"][pids]])
         frozen |= (sig_data > smax) & ~DATA.rescued[st["p_fam"][pids]]   # rescued families are kept
-        # strongly correlated pairs: freeze the weaker
+        # strongly correlated pairs: freeze the weaker. The priors count: a lab gf (tight prior) breaks the gf /
+        # damping degeneracy of a strong line, so its damping stays free (with data alone it would be frozen)
+        prior = 1 / st["p_sig"][pids] ** 2
         while True:
             kk = np.where(~frozen)[0]
             if len(kk) < 2:
                 break
-            Fm = A[np.ix_(kk, kk)] + np.diag(1e-6 * np.diag(A)[kk] + 1e-12)
+            Fm = A[np.ix_(kk, kk)] + np.diag(prior[kk] + 1e-6 * np.diag(A)[kk] + 1e-12)
             Cv = np.linalg.pinv(Fm)
             d = np.sqrt(np.abs(np.diag(Cv)))
             rho = Cv / np.outer(d, d)
@@ -242,12 +244,13 @@ def chunk_system(it, st, c, gl, prune):
             frozen[kk[i] if F[kk[i]] < F[kk[j]] else kk[j]] = True
         keep = ~frozen
         A, Ag, Agg, b, bg = assemble(keep)
-    # priors (line params centred on 0, velocity on vsys) and drop frozen rows
+    # priors (line params centred on p_cen: 0, or the lab value for lab lines; velocity on vsys) and drop frozen rows
     val = st["p_val"][pids]
+    cen = st["p_cen"][pids] if "p_cen" in st else np.zeros(nl)
     for j in range(nl):
         if keep[j]:
             w = 1 / st["p_sig"][pids[j]]**2
-            A[j, j] += w; b[j] -= val[j] * w
+            A[j, j] += w; b[j] -= (val[j] - cen[j]) * w
     for k, s in enumerate(stars):
         j = nl + 3*k
         A[j, j] += 1 / C.VEL_PRIOR_SIG**2
@@ -452,9 +455,12 @@ def main():
                         f.write("{} proxy {:+.1f} n {:5d} kept {:.2f}\n".format(s, lo, m.sum(),
                                                                                new["p_active"][m].mean()))
     # a family whose gf is pinned at a bound is not described by this line (missing / misidentified opacity):
-    # its damping must not absorb the rest -> reset damping to the starting value and freeze it
-    atb = (new["p_type"] == 0) & new["p_active"] & ((new["p_val"] >= new["p_hi"] - 1e-3) |
-                                                     (new["p_val"] <= new["p_lo"] + 1e-3))
+    # its damping must not absorb the rest -> reset damping to the starting value and freeze it.
+    # Not for lab gf: their bounds are the lab error, so a gf at its bound is expected, and damping is then the
+    # free parameter that must take up the line width.
+    lab = new["p_lab"] if "p_lab" in new else np.zeros(len(new["p_type"]), bool)
+    atb = (new["p_type"] == 0) & new["p_active"] & ~lab & ((new["p_val"] >= new["p_hi"] - 1e-3) |
+                                                            (new["p_val"] <= new["p_lo"] + 1e-3))
     dm = (new["p_type"] == 1) & np.isin(new["p_fam"], new["p_fam"][atb]) & new["p_active"]
     new["p_val"][dm] = 0.0
     new["p_active"][dm] = False

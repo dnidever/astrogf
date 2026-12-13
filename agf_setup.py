@@ -178,25 +178,31 @@ def main():
     resc = np.array([keep[f]["rescued"] for f in pf]) & (pt == 0)
     phi[resc] = C.GF_RESCUE_HI
     sig[resc] = C.GF_RESCUE_SIG
-    if os.path.exists(C.PRIOR_OVERRIDE):            # wave(A) code sigma lo hi
+    pcen = np.zeros(len(pf))                        # prior centre (Delta log gf): 0 = the starting list
+    lab = np.zeros(len(pf), bool)
+    if os.path.exists(C.PRIOR_OVERRIDE):            # wave(A) code sigma lo hi [centre]
         n = 0
+        codes = np.array([k["code"] for k in keep])[pf]
         for l in open(C.PRIOR_OVERRIDE):
             if l.startswith("#") or not l.strip():
                 continue
-            wv, cd, s_, l_, h_ = map(float, l.split()[:5])
-            m = np.where((pt == 0) & (np.abs(cen[pf] - wv) < 0.05) &
-                         (np.abs(np.array([k["code"] for k in keep])[pf] - cd) < 0.005))[0]
+            q = l.split()
+            wv, cd, s_, l_, h_ = map(float, q[:5])
+            m = np.where((pt == 0) & (np.abs(cen[pf] - wv) < 0.05) & (np.abs(codes - cd) < 0.005))[0]
             sig[m], plo[m], phi[m] = s_, l_, h_
+            if len(q) > 5 and not q[5].startswith("#"):
+                pcen[m] = float(q[5]); lab[m] = True
             n += len(m)
-        print(n, "gf priors overridden")
+        print(n, "gf priors overridden,", int(lab.sum()), "with a prior centre (lab gf)")
     zs = np.array(sorted(set(int(np.floor(k["code"] + 1e-6)) for k in keep)))
     val = np.array([keep[f]["off"] if t == 0 else keep[f]["dm0"] for f, t in zip(pf, pt)])
+    val = np.where(lab & (pt == 0), pcen, val)      # lab lines start at the lab gf
     val = np.clip(val, plo, phi)
     print("start values: {} gf nonzero, {} damping nonzero".format(int(((pt == 0) & (val != 0)).sum()),
                                                                     int(((pt == 1) & (val != 0)).sum())))
     np.savez(C.SETUPDIR + "rescued.npz", fam=np.array([q for q in range(nf) if keep[q]["rescued"]], int))
     np.savez(C.STATEDIR + "iter00.npz", p_fam=pf, p_type=pt, p_val=val, p_sig=sig, p_lo=plo,
-             p_hi=phi, p_active=np.ones(len(pf), bool), abu_z=zs,
+             p_hi=phi, p_cen=pcen, p_lab=lab, p_active=np.ones(len(pf), bool), abu_z=zs,
              **{"abu_val_" + s: np.array([init_abu.get(s, {}).get(int(z), 0.0) for z in zs]) for s in C.ABU_STARS},
              **{"abu_free_" + s: np.zeros(len(zs), bool) for s in C.ABU_STARS},
              **{"vel_" + s: np.full(nc, C.STARS[s]["vsys"]) for s in C.STARS},

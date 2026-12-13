@@ -100,6 +100,7 @@ relative abundances fixed; it becomes the step-1 fitter (priors on Teff and log 
 | `agf_qa.py` | QA report: `python agf_qa.py ITER --ref 0` → `diag/qa_iterNN/index.html`, one plot per chunk (all stars), the chunk table, and per-line starting / changed gf and γ6 (also `lines.csv`) |
 | `agf_slider.py` | interactive what-if page: `python agf_slider.py ITER [--chunks I:J] [--inline]` → `diag/slider_iterNN/`. Sliders for each fitted line's gf / damping and each star's free abundances redraw all stars' models from the fit's own Jacobian (linear, or curve of growth where opacity scales as 10^Δ); "Copy changes" gives JSON for `agf_try.py`. Without `--inline` it loads `data/cNNNN.json` (serve the directory); with it, one self-contained file (~60 kB per chunk) |
 | `agf_try.py` | exact check of slider changes: `python agf_try.py changes.json` re-synthesizes the affected chunks with synspec (scratch dir, nothing in runs/ or state/ is touched) → `diag/try/try_cNNNN.png` with fit, exact and slider models, and the rms of each |
+| `agf_labgf.py` | lab gf priors → `setup/prior_override.txt`: `python -I agf_labgf.py labgf/nist --apogee labgf/apogee/linelist.20200921.nlte.txt [--free diag/iterNN_params.txt]`. Matches NIST ASD lines (graded) and the APOGEE DR17 master list's lab gf (Ruffoni, Pickering, Lawler, Wood, ...; they supersede NIST) to the families member by member (species, wavelength, both levels; HFS components counted once). Each lab family gets a prior centred on the lab gf with σ = the lab error and bounds ±2σ, and starts there. `--free`: a fit without lab priors; lab gf it rejects at > 3σ (data pinning the gf, grades better than A exempt) are dropped and listed in `*_review.txt` |
 | `agf_starfit.py` | a star's atmosphere with the line list fixed: `python agf_starfit.py STAR ITER NCPU --teff=... --logg=... --mh=... --vmicro=... --dc=... --dn=... --do=...` synthesizes every grid point (MARCS model at Teff / log g / [M/H], all abundances scaled by [M/H], C/N/O offsets on the star's configured values), fits velocity and continuum, and prints χ² (all pixels, and pixels the reference model fits within 0.10) and a quadratic-surface minimum → `diag/starfit_STAR.npz` (also χ² per chunk). Scratch only |
 | `agf_iter.sbatch` | one iteration (run + solve) on one node |
 | `agf_chain.sbatch` | several iterations in one job: `sbatch agf_chain.sbatch - "8:jac 9:base 10:jac"` |
@@ -154,8 +155,10 @@ python agf_setup.py --init-state fit6s/state/iterN.npz --init-families fit6s/set
   floors (0.5% Sun, 0.8–1% the others) stand for model error and keep any one star from dominating.
 - **Archive spectra** (Aldebaran, ε Eri) are masked, not corrected, for tellurics, and degraded to a common
   6 km/s instrumental FWHM; their `fwhm` in `STARS` adds macroturbulence and should be set by the broadening scan.
-- **Prior overrides**: `setup/prior_override.txt` takes lines of `wave(A) code sigma lo hi`, for example 2× the NIST
-  grade for lab lines. Without it, each gf has a 0.5 dex soft prior inside [−2, +0.75].
+- **Prior overrides**: `setup/prior_override.txt` takes lines of `wave(A) code sigma lo hi [centre]` (written by
+  `agf_labgf.py`). A centre moves the prior (and the start) to the lab gf. Without it, each gf has a 0.5 dex soft prior
+  inside `GF_BOUNDS`. Damping of a lab line is never frozen for a gf at its (lab) bound, and lab priors count in the
+  gf/damping correlation test, so a strong lab line's width is taken up by damping.
 
 ## Outputs to look at
 - `diag/iterNN_chunks.txt`: χ²/pixel and velocity per chunk and star.
