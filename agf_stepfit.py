@@ -116,7 +116,7 @@ def main():
     base = dict(C.ALL_STARS[star])
     C.STARS[star] = base
     if star not in SV.DATA.obs:
-        SV.DATA.obs[star] = dict(np.load(C.OBSDIR + star + ".npz"))
+        SV.DATA.obs[star] = SV.load_obs(star)
     pp = os.path.basename(base["corners"][0][0]).startswith("p")
     # literature (configured) parameters: priors for Teff / log g, start for the rest
     tlit = sum(w * float(os.path.basename(m)[1:5]) for m, w in base["corners"])

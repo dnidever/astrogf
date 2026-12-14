@@ -64,6 +64,9 @@ ABU_PRIOR_SIG = 0.15                  # per-star, per-element abundance prior (d
 ABU_FIXED = [6, 7, 8]                 # C, N, O: set by molecules (Smith+13), never freed
 ABU_MIN_FAM = 5                       # free a star's abundance (fit_abund stars) only if >= this many active gf families
 VEL_PRIOR_SIG = 0.5                   # km/s, per-chunk velocity shift prior around the star's systemic value
+OBS_MINRUN = 6                        # usable-pixel runs shorter than this are dropped (telluric-mask slivers)
+VEL_MAX = 2.0                         # km/s, hard limit on a chunk velocity about vsys (in sparse chunks the velocity
+                                      # can lock onto the wrong line: +-10 km/s at 17643 / 17900 A in Arcturus)
 SENS_MAX_SIG = {"gf": 0.3, "dmp": 0.3}   # prune a parameter if its data-only sigma exceeds this (dex)
 RHO_TIE = 0.95                        # |correlation| above which the weaker of two parameters is frozen
 LM_DAMP = 1e-3                        # Levenberg-Marquardt damping (fraction of the diagonal)

@@ -45,8 +45,7 @@ class Data:
     def __init__(self):
         self.fam = C.load_families()
         self.ch = dict(np.load(C.SETUPDIR + "chunks.npz"))
-        self.obs = {s: dict(np.load(C.OBSDIR + s + ".npz")) for s in C.STARS
-                    if os.path.exists(C.OBSDIR + s + ".npz")}
+        self.obs = {s: load_obs(s) for s in C.STARS if os.path.exists(C.OBSDIR + s + ".npz")}
         rf = C.SETUPDIR + "rescued.npz"          # families started by agf_rescue.py (far too weak at the start)
         self.rescued = np.zeros(len(self.fam["lo"]), bool)
         if os.path.exists(rf):
@@ -94,6 +93,19 @@ def responses(it, st, c, star, run):
     for p, i0, i1 in zip(z["pid"], z["i0"], z["i1"]):
         R[int(p)] = (int(i0), int(i1), z["val"][o:o + i1 - i0]); o += i1 - i0
     return R
+
+
+def load_obs(star):
+    """prepared spectrum; usable runs shorter than C.OBS_MINRUN pixels (slivers between masked telluric regions, e.g.
+    flux 0.04-0.09 at 17656 / 17917 A in the Arcturus atlas) are dropped"""
+    o = dict(np.load(C.OBSDIR + star + ".npz"))
+    ok = o["ok"].astype(bool).copy()
+    d = np.diff(np.concatenate([[0], ok.astype(int), [0]]))
+    for a, b in zip(np.where(d == 1)[0], np.where(d == -1)[0]):
+        if b - a < C.OBS_MINRUN:
+            ok[a:b] = False
+    o["ok"] = ok
+    return o
 
 
 def obs_window(star, f0, f1):
@@ -164,6 +176,7 @@ def star_block(it, st, c, star, pids_all, gl, fwhm=None):
         num = np.sum(owt * dv * res) - (v - s["vsys"]) / C.VEL_PRIOR_SIG**2
         den = np.sum(owt * dv * dv) + 1 / C.VEL_PRIOR_SIG**2
         v += float(np.clip(num / den, -1.0, 1.0))
+        v = float(np.clip(v, s["vsys"] - C.VEL_MAX, s["vsys"] + C.VEL_MAX))
     lm = ow / (1 + v / CL)
     m = np.interp(lm, wave, Bb)
     A = np.vstack([m, x * m]).T
@@ -396,7 +409,8 @@ def main():
         nl = len(kp)
         new["p_val"][kp] = st["p_val"][kp] + x[:nl]
         for k, s in enumerate(S["stars"]):
-            new["vel_" + s][c] = S["vel"][s] + x[nl + 3*k]
+            vs = C.STARS[s]["vsys"]                      # a chunk velocity is a small wavelength-scale correction:
+            new["vel_" + s][c] = np.clip(S["vel"][s] + np.clip(x[nl + 3*k], -1.0, 1.0), vs - C.VEL_MAX, vs + C.VEL_MAX)
             tot[s][0] += S["chi2"][s]; tot[s][1] += S["npix"][s]
         step = dict(zip(kp, x[:nl]))
         if DUMP:
