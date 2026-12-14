@@ -107,6 +107,7 @@ def main():
     ap.add_argument("--teff-sig", type=float, default=80.0)
     ap.add_argument("--logg-sig", type=float, default=0.15)
     ap.add_argument("--xm-sig", type=float, default=0.3)
+    ap.add_argument("--fix", default="", help="comma list of parameters held fixed, e.g. teff,logg")
     ap.add_argument("--maskres", type=float, default=0.10)
     ap.add_argument("--start", default=None, help="JSON of an earlier stepfit run to start from")
     ap.add_argument("--out", default=None)
@@ -271,12 +272,16 @@ def main():
         Ap = A + np.diag(1 / prior_sig ** 2)
         bp = b - (th - prior_cen) / prior_sig ** 2
         Ap[np.diag_indices_from(Ap)] *= 1 + 1e-3
-        dth = np.linalg.solve(Ap, bp)
+        fr = np.array([nm not in arg.fix.split(",") for nm in names])
+        dth = np.zeros(npar)
+        dth[fr] = np.linalg.solve(Ap[np.ix_(fr, fr)], bp[fr])
         sc = np.max(np.abs(dth) / maxstep)
         if sc > 1:
             dth /= sc
-        cov = np.linalg.inv(Ap)
+        cov = np.zeros((npar, npar))
+        cov[np.ix_(fr, fr)] = np.linalg.inv(Ap[np.ix_(fr, fr)])
         err = np.sqrt(np.diag(cov))
+        err[~fr] = 1e-30
         hist.append(dict(iter=n, chi2_px=chi / max(npx, 1), npix=npx,
                          params={nm: float(v) for nm, v in zip(names, th)}, step={nm: float(d) for nm, d in zip(names, dth)}))
         print("iter {}: chi2/px {:.3f} ({} px)  Teff {:.0f} logg {:.2f} [M/H] {:+.3f} vt {:.2f} fwhm {:.2f} | step {}".format(
