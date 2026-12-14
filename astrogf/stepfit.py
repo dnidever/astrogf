@@ -108,6 +108,12 @@ def main():
     ap.add_argument("--logg-sig", type=float, default=0.15)
     ap.add_argument("--xm-sig", type=float, default=0.3)
     ap.add_argument("--fix", default="", help="comma list of parameters held fixed, e.g. teff,logg")
+    ap.add_argument("--lab-only", default="", help="comma list of Z whose abundance comes only from lab-gf lines "
+                    "(the prior file's lines with a centre): their derivative is kept only within --lab-win of those lines")
+    ap.add_argument("--labfile", default=None, help="prior override file with the lab lines (default setup/prior_override.txt)")
+    ap.add_argument("--lab-win", type=float, default=0.5, help="A, half-width of a lab line's window")
+    ap.add_argument("--xh-prior", default="", help="literature priors on [X/H] (GAS07 scale): Z:value:sigma,...")
+    ap.add_argument("--xm-prior", default="", help="priors on [X/M] (= [X/Fe]): Z:value:sigma,... (replace the default)")
     ap.add_argument("--maskres", type=float, default=0.10)
     ap.add_argument("--start", default=None, help="JSON of an earlier stepfit run to start from")
     ap.add_argument("--out", default=None)
@@ -181,6 +187,31 @@ def main():
     prior_sig = np.array([arg.teff_sig, arg.logg_sig, 1.0, 1.0, 3.0] + [arg.xm_sig] * len(zfit))
     prior_cen = np.array([tlit, glit, P0["mh"], P0["vt"], P0["fwhm"]] + [P0["xm"][z] for z in zfit])
     maxstep = np.array([100.0, 0.2, 0.15, 0.3, 1.5] + [0.15] * len(zfit))
+    for q in filter(None, arg.xm_prior.split(",")):
+        z, v, sg = q.split(":")
+        if int(z) in zfit:
+            prior_cen[5 + zfit.index(int(z))], prior_sig[5 + zfit.index(int(z))] = float(v), float(sg)
+            print("prior [X/M] Z={} {:+.2f}+-{:.2f}".format(z, float(v), float(sg)), flush=True)
+    # literature [X/H] priors: a pseudo-observation of [M/H] + [X/M]; they replace the [X/M] prior of that element
+    xhp = {}
+    for q in filter(None, arg.xh_prior.split(",")):
+        z, v, sg = q.split(":")
+        if int(z) in zfit:
+            xhp[int(z)] = (float(v), float(sg))
+            prior_sig[5 + zfit.index(int(z))] = 10.0
+    # lab-gf lines of the --lab-only elements: the abundance derivative is kept only in their windows
+    labz = [int(z) for z in filter(None, arg.lab_only.split(","))]
+    labw = {z: [] for z in labz}
+    if labz:
+        for l in open(arg.labfile or C.SETUPDIR + "prior_override.txt"):
+            q = l.split("#")[0].split()
+            if len(q) >= 6 and int(float(q[1])) in labw:
+                labw[int(float(q[1]))].append(float(q[0]))
+        print("lab-only abundances:", ", ".join("Z={} from {} lab lines".format(z, len(v)) for z, v in labw.items()),
+              flush=True)
+    labw = {z: np.array(v) for z, v in labw.items()}
+    if xhp:
+        print("literature [X/H] priors:", ", ".join("Z={} {:+.2f}+-{:.2f}".format(z, *v) for z, v in xhp.items()), flush=True)
     mask = {}
     hist = []
     os.makedirs(C.WORKDIR, exist_ok=True)
@@ -224,6 +255,12 @@ def main():
             for z in els[c]:
                 if ("ab", z) in rr:
                     d = (np.interp(wave, *rr[("ab", z)]) - Sk[jc]) / DAB
+                    if z in labw:                                # only the lab lines measure this abundance
+                        lw = labw[z][(labw[z] > wave[0] - 1) & (labw[z] < wave[-1] + 1)]
+                        win = np.zeros(len(wave), bool)
+                        for x in lw:
+                            win |= np.abs(wave - x) < arg.lab_win
+                        d = np.where(win, d, 0.0)
                     cols["mh"] = cols["mh"] + d                 # [M/H] moves every abundance
                     if z != 26:
                         cols["X{}".format(z)] = d
@@ -271,6 +308,10 @@ def main():
         th = np.array([P["teff"], P["logg"], P["mh"], P["vt"], P["fwhm"]] + [P["xm"][z] for z in zfit])
         Ap = A + np.diag(1 / prior_sig ** 2)
         bp = b - (th - prior_cen) / prior_sig ** 2
+        for z, (v, sg) in xhp.items():
+            e = np.zeros(npar); e[2] = 1.0; e[5 + zfit.index(z)] = 1.0
+            Ap = Ap + np.outer(e, e) / sg ** 2
+            bp = bp + e * (v - th[2] - th[5 + zfit.index(z)]) / sg ** 2
         Ap[np.diag_indices_from(Ap)] *= 1 + 1e-3
         fr = np.array([nm not in arg.fix.split(",") for nm in names])
         dth = np.zeros(npar)
@@ -297,7 +338,8 @@ def main():
     # errors: data + prior, scaled by sqrt(chi2/px) (the floors make chi2/px ~ 1-5)
     s = np.sqrt(max(chi / max(npx, 1), 1.0))
     out = dict(star=star, line_list=dict(root=C.ROOT, iter=it, atomlist=C.ATOMLIST), chunks=chunks,
-               priors=dict(teff=[tlit, arg.teff_sig], logg=[glit, arg.logg_sig], xm_sig=arg.xm_sig),
+               priors=dict(teff=[tlit, arg.teff_sig], logg=[glit, arg.logg_sig], xm_sig=arg.xm_sig,
+                           xh={str(z): list(v) for z, v in xhp.items()}, xm=arg.xm_prior, lab_only=labz, fixed=arg.fix),
                start=dict(P0, xm={str(k): v for k, v in P0["xm"].items()}),
                params=dict(P, xm={str(k): v for k, v in P["xm"].items()}),
                errors={nm: float(e * s) for nm, e in zip(names, err)},

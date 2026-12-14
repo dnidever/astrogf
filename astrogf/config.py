@@ -62,6 +62,7 @@ DMP_BOUNDS = (-1.0, 1.0)
 PRIOR_OVERRIDE = SETUPDIR + "prior_override.txt"   # optional: wave(A) code sigma lo hi  (e.g. 2x NIST grade)
 ABU_PRIOR_SIG = 0.15                  # per-star, per-element abundance prior (dex) around the starting value
 ABU_FIXED = [6, 7, 8]                 # C, N, O: set by molecules (Smith+13), never freed
+ABU_FIXED += [int(z) for z in os.environ.get("AGF_ABU_FIXED", "").split(",") if z]   # e.g. 23,58,60: set in step 1
 ABU_MIN_FAM = 5                       # free a star's abundance (fit_abund stars) only if >= this many active gf families
 VEL_PRIOR_SIG = 0.5                   # km/s, per-chunk velocity shift prior around the star's systemic value
 OBS_MINRUN = 6                        # usable-pixel runs shorter than this are dropped (telluric-mask slivers)
