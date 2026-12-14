@@ -118,7 +118,10 @@ def main():
                     t = l.split(); q = (round(float(t[2]), 2), int(round(float(t[1]) * 1000)))
                     nr += (init_gf.pop(q, None) is not None); init_dm.pop(q, None)
             print(nr, "warm-start values reset")
-        init_abu = {s: C.state_abund(ost, s) for s in C.ABU_STARS}
+        if os.environ.get("AGF_STARFIT"):                 # step 1 (agf_stepfit) already holds the full abundances
+            print("abundance offsets of", arg.init_state, "not carried over (AGF_STARFIT supplies the abundances)")
+        else:
+            init_abu = {s: C.state_abund(ost, s) for s in C.ABU_STARS}
         print("start values from", arg.init_state, ":", len(fv), "families")
     keep = []
     for f in fams:
