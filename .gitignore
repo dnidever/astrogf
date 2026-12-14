@@ -16,3 +16,6 @@ __pycache__/
 *.pyc
 .DS_Store
 labgf/
+*.egg-info/
+build/
+__pycache__/

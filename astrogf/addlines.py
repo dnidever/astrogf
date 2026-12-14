@@ -1,6 +1,6 @@
 """Add lines from another list (e.g. APOGEE DR17, 15000-17000 A) that our starting list lacks -> a merged list.
 
-usage: python agf_addlines.py BASE.11 OTHER.11 OUT.11 [--report OUT_added.txt]
+usage: python -m astrogf.addlines BASE.11 OTHER.11 OUT.11 [--report OUT_added.txt]
 A line of OTHER has a counterpart in BASE if BASE has a line of the same species within 0.05 A whose lower-level
 energy agrees within 50 cm-1 (the smaller of the two stored energies is used: BASE sometimes stores them swapped).
 Lines without a counterpart are added with OTHER's parameters, except "pairs": BASE has the same species and lower
@@ -10,8 +10,8 @@ The merged list is sorted by wavelength and keeps BASE's end record; the .00 is 
 """
 import argparse
 import numpy as np
-import agf_lines as L
-from agf_listcmp import species
+from . import lines as L
+from .listcmp import species
 
 
 def main():

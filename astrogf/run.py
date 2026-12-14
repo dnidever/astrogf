@@ -1,6 +1,6 @@
 """Step 2 (Tempest worker): synthesis for one iteration -> runs/iterNN/{star}_c{chunk}.npz
 
-usage: python agf_run.py ITER NCPU [--base-only] [--chunks I0:I1] [--stars sun,arcturus,...]  (default: AGF_STARS)
+usage: python -m astrogf.run ITER NCPU [--base-only] [--chunks I0:I1] [--stars sun,arcturus,...]  (default: AGF_STARS)
 
 For each chunk and star:
   - base spectrum at every model corner, with the current parameters (state/iterNN.npz);
@@ -13,9 +13,9 @@ Resumable: finished runs are kept in runs/iterNN/tmp/ and skipped.
 import os, sys, time, shutil, tempfile, argparse
 import numpy as np
 from multiprocessing import Pool
-import agf_config as C
-import agf_lines as L
-import agf_synth as S
+from . import config as C
+from . import lines as L
+from . import synth as S
 
 G = {}       # shared (fork) data: full list, setup, current per-line offsets
 

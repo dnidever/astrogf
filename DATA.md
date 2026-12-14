@@ -2,9 +2,9 @@
 
 Nothing here is in the repository. Each input is listed with where it comes from and which step uses it.
 
-## Observed spectra (`agf_obs.py` → `obs/{sun,arcturus}.npz`)
+## Observed spectra (`astrogf.obs` → `obs/{sun,arcturus}.npz`)
 - **Arcturus**: Hinkle, Wallace, Livingston & Ayres (1995), *Infrared Atlas of the Arcturus Spectrum, 0.9–5.3 µm*
-  (KPNO FTS), the `ab*` page files. `agf_obs.py` also needs `atlasvel.py` (per-block and per-season velocity
+  (KPNO FTS), the `ab*` page files. `astrogf.obs` also needs `atlasvel.py` (per-block and per-season velocity
   corrections) in the same directory. The result is shifted to the star's rest frame with V0 = 82.0 km/s.
 - **Sun, disk centre**: NSO/KPNO FTS atlases, ftp/https from NSO (`ftp.nso.edu`, `pub/atlas/`):
   - `photatl` (Wallace, Hinkle & Livingston, photospheric atlas, `wn*` files): about 0.74–1.8 µm.
@@ -12,12 +12,12 @@ Nothing here is in the repository. Each input is listed with where it comes from
   The two are merged, with telluric transmission and interpolated-gap masks applied.
 
 - **Aldebaran, ε Eri**: Kitt Peak Mayall FTS archive (SpArc, https://sparc.sca.iu.edu), the `*_NormRes.fits`
-  files (forward and reverse scans, vacuum wavenumber, unapodized, no telluric correction). `agf_fts_reduce.py`
+  files (forward and reverse scans, vacuum wavenumber, unapodized, no telluric correction). `astrogf.fts_reduce`
   co-adds them into `obs/aldebaran.npz` and `obs/epseri.npz`, with `obs/STAR_reduce.txt` listing every spectrum
   used (date, airmass, S/N, velocity). Coverage is mostly 14300–18170 Å (Aldebaran also one spectrum at
   10125–11390 Å).
 
-Run `agf_obs.py` and `agf_fts_reduce.py` with `python -I` on these downloaded files. They are untrusted input, and `-I` keeps Python from
+Run `astrogf.obs` and `astrogf.fts_reduce` with `python -I` on these downloaded files. They are untrusted input, and `-I` keeps Python from
 importing code that sits next to them.
 
 ## Synthesis inputs
@@ -35,4 +35,4 @@ importing code that sits next to them.
 
 ## Comparison
 - **APOGEE DR17 atomic list** (`synspec.20200921nlte.atoms`), converted to synspec binary as `dr17atoms.11`
-  (`$AGF_DR17`). Used only by `agf_compare_dr17.py`.
+  (`$AGF_DR17`). Used only by `astrogf.compare_dr17`.

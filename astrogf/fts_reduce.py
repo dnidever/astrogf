@@ -1,6 +1,6 @@
 """Reduce Kitt Peak Mayall 4 m FTS archive spectra (SpArc, *_NormRes.fits) of one star to obs/STAR.npz.
 
-usage: python -I agf_fts_reduce.py STAR OBJECT TEMPLATE FITS_DIR [options]
+usage: python -I -m astrogf.fts_reduce STAR OBJECT TEMPLATE FITS_DIR [options]
   STAR      output name (obs/STAR.npz) and log (obs/STAR_reduce.txt)
   OBJECT    the FITS OBJECT keyword to select (e.g. "alf Tau", "eps Eri")
   TEMPLATE  an existing obs star in its rest frame for the velocity cross-correlation (arcturus, sun)
@@ -35,7 +35,7 @@ import sys, os, glob, argparse
 import numpy as np
 
 CL = 299792.458
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.environ.get("AGF_ROOT", os.getcwd())
 OUT = os.path.join(HERE, "obs")
 DLNL = 2.5e-6
 

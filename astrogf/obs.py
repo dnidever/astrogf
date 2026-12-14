@@ -1,7 +1,7 @@
 """Prepare observed spectra as compact npz files (run locally, where the atlases are; then copy obs/ to Tempest).
 
-usage: python -I agf_obs.py arcturus ARCTURUS_DIR      (dir with atlas/ab*. and atlasvel.py)
-       python -I agf_obs.py sun NSO_DIR [NSO_DIR ...]   (dirs with NSO ph*/wn* files)
+usage: python -I -m astrogf.obs arcturus ARCTURUS_DIR      (dir with atlas/ab*. and atlasvel.py)
+       python -I -m astrogf.obs sun NSO_DIR [NSO_DIR ...]   (dirs with NSO ph*/wn* files)
 
 Output obs/{star}.npz: wave (A, in the synthesis frame: air, star at rest up to a small residual velocity),
 flux (roughly normalized; the solver fits a linear continuum per chunk), ok (usable pixel), tell (telluric T).
@@ -19,7 +19,7 @@ import numpy as np
 CL = 299792.458
 V0_ARC = 82.0
 TMIN = {"arcturus": 0.95, "sun": 0.97}
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "obs")
+OUT = os.path.join(os.environ.get("AGF_ROOT", os.getcwd()), "obs")    # AGF_ROOT/obs (as config.OBSDIR)
 
 
 def vac2air(w):
@@ -128,7 +128,7 @@ def sun(dirs):
     return [np.concatenate(x) for x in (W, F, OK, T)]
 
 
-if __name__ == "__main__":
+def main():
     star = sys.argv[1]
     w, f, ok, t = arcturus(sys.argv[2]) if star == "arcturus" else sun(sys.argv[2:])
     o = np.argsort(w, kind="stable")
@@ -137,3 +137,7 @@ if __name__ == "__main__":
     np.savez_compressed(os.path.join(OUT, star + ".npz"), wave=w, flux=f.astype(np.float32), ok=ok,
                         tell=t.astype(np.float32))
     print(star, len(w), "points", "{:.1f}-{:.1f} A".format(w[0], w[-1]), "usable {:.1%}".format(ok.mean()))
+
+
+if __name__ == "__main__":
+    main()

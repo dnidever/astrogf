@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "astrogf"
+version = "0.1.0"
+description = "Astrophysical log gf and van der Waals damping calibration of atomic line lists against FTS atlases of benchmark stars"
+readme = "README.md"
+license = {file = "LICENSE"}
+authors = [{name = "David Nidever"}]
+requires-python = ">=3.9"
+dependencies = ["numpy", "scipy", "matplotlib", "astropy"]
+# synspec (the synple-derived python package and the synspec54 binary) is not on PyPI: point AGF_SYNSPEC at its
+# install (python/ and bin/); MARCS atmospheres via AGF_MARCS. See README.md.
+
+[project.urls]
+Homepage = "https://github.com/dnidever/astrogf"
+
+[project.scripts]
+astrogf-addlines = "astrogf.addlines:main"
+astrogf-dr17-extra = "astrogf.dr17_extra:main"
+astrogf-fts-reduce = "astrogf.fts_reduce:main"
+astrogf-labgf = "astrogf.labgf:main"
+astrogf-linewidth = "astrogf.linewidth:main"
+astrogf-listcmp = "astrogf.listcmp:main"
+astrogf-missing = "astrogf.missing:main"
+astrogf-obs = "astrogf.obs:main"
+astrogf-qa = "astrogf.qa:main"
+astrogf-rescue = "astrogf.rescue:main"
+astrogf-run = "astrogf.run:main"
+astrogf-setup = "astrogf.setup:main"
+astrogf-slider = "astrogf.slider:main"
+astrogf-solve = "astrogf.solve:main"
+astrogf-starfit = "astrogf.starfit:main"
+astrogf-stepfit = "astrogf.stepfit:main"
+astrogf-try = "astrogf.try:main"
+
+[tool.setuptools]
+packages = ["astrogf"]

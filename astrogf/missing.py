@@ -1,7 +1,7 @@
 """Catalogue the atlas features a list's model gets wrong: missing absorption and spurious absorption.
 
-usage: python agf_missing.py NAME OUT.txt [--iter N] [--max-boost 2.5]
-  NAME: a list synthesized by agf_listcmp.py run (e.g. "fit2"); the models (velocity + continuum fit per chunk,
+usage: python -m astrogf.missing NAME OUT.txt [--iter N] [--max-boost 2.5]
+  NAME: a list synthesized by astrogf.listcmp run (e.g. "fit2"); the models (velocity + continuum fit per chunk,
   agf_listcmp.chunk_models) are compared with the atlases. --iter: state whose active parameters count as "fitted"
   (its setup must be the one in AGF_ROOT).
 
@@ -11,7 +11,7 @@ Per star and chunk, the residual r = atlas - model on usable pixels (no telluric
             <= MAX_BOOST dex more gf (proxy + MAX_BOOST <= PROXY_MIN + log10(depth / DMIN)), and no fitted line is
             within TOL. Most likely a line absent from the list (or one with a wrong wavelength).
   poor      r < -THR next to a fitted parameter (gf / damping already free): wrong wavelength, blend, bound, NLTE...
-  weak      r < -THR, unfitted lines within TOL could make it (agf_rescue.py candidates)
+  weak      r < -THR, unfitted lines within TOL could make it (astrogf.rescue candidates)
   spurious  r > +THR where the model itself absorbs (model < 1 - THR): absorption the atlas does not show
 Features of the two stars are merged when their rest wavelengths agree within 0.04 A. Output columns:
   wave  type  depth_sun  depth_arc  (negative = model too deep for spurious)  nearest list lines (species gf Elow)
@@ -20,10 +20,10 @@ neutral of a low-ionisation element / molecule; comparable -> high-excitation ne
 """
 import argparse
 import numpy as np
-import agf_config as C
-import agf_lines as L
-import agf_listcmp as X
-from agf_setup import proxy
+from . import config as C
+from . import lines as L
+from . import listcmp as X
+from .setup import proxy
 
 CL = 299792.458
 SL = list(C.STARS)

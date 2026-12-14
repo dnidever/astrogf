@@ -1,18 +1,18 @@
 """Compare whole atomic lists on the benchmark-star atlases (STARS) (e.g. starting list vs calibrated list vs APOGEE DR17).
 
 usage:
-  python agf_listcmp.py run NCPU name=LIST.11[@W0:W1] [name=LIST.11 ...] [--iter N] [--chunks I0:I1]
+  python -m astrogf.listcmp run NCPU name=LIST.11[@W0:W1] [name=LIST.11 ...] [--iter N] [--chunks I0:I1]
       Synthesizes every model corner of each chunk with each list (lines within the list's own wavelength coverage
       W0:W1 only, e.g. dr17=dr17atoms.11@15000:17000). Lists without the 999999.9999 nm end record get one. Stars with fitted abundances (fit_abund) are synthesized
       twice per list: with the starting abundances ("start") and with the abundances fitted at state ITER ("fit").
-  python agf_listcmp.py chi2 [--out diag/listcmp] [--lists a,b,c]
+  python -m astrogf.listcmp chi2 [--out diag/listcmp] [--lists a,b,c]
       Per chunk and per star: corner interpolation, Gaussian broadening (STARS fwhm), then a fit of velocity and a
       linear continuum for each list separately. chi2 uses one common pixel set for all lists: usable atlas pixels
       that are not deep cores (< DEEP_CORE) in any list's model. No residual clipping. Writes OUT_chunks.txt and
       prints the totals.
-  python agf_listcmp.py plot W0 W1 [--out FILE.png] [--lists a,b,c] [--abund start|fit] [--changes LIST.11 [--base BASE.11]]
+  python -m astrogf.listcmp plot W0 W1 [--out FILE.png] [--lists a,b,c] [--abund start|fit] [--changes LIST.11 [--base BASE.11]]
       Atlas and each list's model (after the same nuisance fit) for both stars over [W0, W1], with residuals.
-      --changes LIST.11 (a calibrated list from agf_apply.py) marks every line that differs from the starting
+      --changes LIST.11 (a calibrated list from astrogf.apply) marks every line that differs from the starting
       list (see mark_changes).
 
 The molecular lists, atmospheres and broadening are the same for every atomic list (agf_config), so differences
@@ -21,8 +21,8 @@ come from the atomic list alone.
 import os, sys, argparse, shutil, tempfile, time, glob
 from multiprocessing import Pool
 import numpy as np
-import agf_config as C
-import agf_lines as L
+from . import config as C
+from . import lines as L
 
 CL = 299792.458
 OUT = C.RUNDIR + "listcmp/"
@@ -59,7 +59,7 @@ def task(job):
     out = OUT + "tmp/{}_{}_{}_c{:04d}_k{}.npz".format(name, star, ab, c, corner)
     if os.path.exists(out):
         return job, True
-    import agf_synth as S
+    from . import synth as S
     a = G["lists"][name]
     s0, s1 = float(G["ch"]["s0"][c]), float(G["ch"]["s1"][c])
     idx = L.sublist(a, s0 - C.SUBLIST_PAD, s1 + C.SUBLIST_PAD)
@@ -255,13 +255,13 @@ def mark_changes(axes, stars, listfile, w0, w1, thr=0.02, base=None):
     in each star's panel where the line is strong enough to see (proxy > PROXY_MIN - 0.5, at the new gf).
       red      gf changed (own parameter; label: species, delta gf, delta log gamma6)
       green    damping changed (own parameter)
-      magenta  rescued line (was far too weak; started from agf_rescue.py)
+      magenta  rescued line (was far too weak; started from astrogf.rescue)
       dashed   damping changed by the species-wide offset only (agf_apply --dmp-species), unlabelled
-      cyan     line added to the starting list (agf_addlines.py; needs base=the merged list the fit started from,
+      cyan     line added to the starting list (astrogf.addlines; needs base=the merged list the fit started from,
                since listfile is compared with base line by line); label "+species"
     Labels go above the top panel; nearby lines of one species with the same changes share a label."""
     import matplotlib.transforms as mt
-    from agf_setup import proxy
+    from .setup import proxy
     a = L.read(base or C.ATOMLIST); b = L.read(listfile)
     idx = L.sublist(a, w0, w1)
     added = np.zeros(len(idx), bool)

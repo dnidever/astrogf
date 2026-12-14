@@ -1,8 +1,8 @@
 """Step 1: candidate lines, families, chunks, coverage and initial parameters -> setup/ and state/iter00.npz.
 
-usage: python agf_setup.py [--rescue RESCUE.txt] [--init-state STATE.npz --init-families FAMILIES.npz]
+usage: python -m astrogf.setup [--rescue RESCUE.txt] [--init-state STATE.npz --init-families FAMILIES.npz]
 Rerun whenever obs/ changes (e.g. when more solar atlas arrives) -- before the first real iteration.
-  --rescue        lines from agf_rescue.py (far too weak in the starting list): their families become candidates
+  --rescue        lines from astrogf.rescue (far too weak in the starting list): their families become candidates
                   and start at the rescue offset
   --init-state    start values (gf, damping, Arcturus abundances) from an earlier fit, matched by family
                   (matched line by line on species and wavelength, so they carry over to a list with added lines;
@@ -14,8 +14,8 @@ generous: iteration 0 measures each parameter's real sensitivity from its Jacobi
 """
 import os, sys, json, argparse
 import numpy as np
-import agf_config as C
-import agf_lines as L
+from . import config as C
+from . import lines as L
 
 IP = {1: 13.6, 2: 24.6, 3: 5.39, 4: 9.32, 5: 8.30, 6: 11.26, 7: 14.53, 8: 13.62, 9: 17.42, 10: 21.56, 11: 5.14,
       12: 7.65, 13: 5.99, 14: 8.15, 15: 10.49, 16: 10.36, 17: 12.97, 18: 15.76, 19: 4.34, 20: 6.11, 21: 6.56,
@@ -72,7 +72,7 @@ def main():
     ap.add_argument("--init-state", default=None)
     ap.add_argument("--init-families", default=None)
     ap.add_argument("--init-list", default=None, help="starting list of the earlier fit, if not ATOMLIST")
-    ap.add_argument("--reset", default=None, help="lines (agf_rescue.py format) whose warm-start gf and damping are "
+    ap.add_argument("--reset", default=None, help="lines (astrogf.rescue format) whose warm-start gf and damping are "
                                                   "ignored: they start from the list's own values")
     arg = ap.parse_args()
     os.makedirs(C.SETUPDIR, exist_ok=True)

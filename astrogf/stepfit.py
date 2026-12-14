@@ -1,6 +1,6 @@
 """Step 1 of the staged calibration: fit one star's atmosphere and abundances with the line list fixed.
 
-usage: python agf_stepfit.py STAR ITER NCPU [--chunks I0:I1] [--every N] [--niter 8] [--out JSON]
+usage: python -m astrogf.stepfit STAR ITER NCPU [--chunks I0:I1] [--every N] [--niter 8] [--out JSON]
                              [--teff-sig 80] [--logg-sig 0.15] [--xm-sig 0.3] [--start JSON]
 The line list is the starting list plus the gf / damping offsets of state ITER in AGF_ROOT (e.g. the Sun-only step 0).
 Parameters (Gauss-Newton with priors):
@@ -24,11 +24,11 @@ Scratch only: nothing in runs/ or state/ is touched.
 import os, sys, json, shutil, tempfile, argparse
 from multiprocessing import Pool
 import numpy as np
-import agf_config as C
-import agf_run as R
-import agf_solve as SV
-import agf_synth as S
-import agf_lines as L
+from . import config as C
+from . import run as R
+from . import solve as SV
+from . import synth as S
+from . import lines as L
 
 SV.DRY = True
 CL = 299792.458
@@ -90,7 +90,7 @@ def task(job):
 
 def chunk_elements(a, idx, star):
     """free elements with lines the star can see in this sub-list (C, N, O, Fe always)"""
-    import agf_setup
+    from . import setup as agf_setup
     v = a["v"][idx]
     Z = np.floor(v[:, 1] + 1e-6).astype(int)
     p = agf_setup.proxy(a, idx, star)

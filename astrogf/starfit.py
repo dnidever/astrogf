@@ -1,6 +1,6 @@
 """Fit a star's atmospheric parameters (Teff, log g, [M/H], vmicro) with the line list and relative abundances fixed.
 
-usage: python agf_starfit.py STAR ITER NCPU [--chunks I0:I1] [--teff=3700,3800,...] [--logg=...] [--mh=...]
+usage: python -m astrogf.starfit STAR ITER NCPU [--chunks I0:I1] [--teff=3700,3800,...] [--logg=...] [--mh=...]
                              [--vmicro=...] [--dc=...] [--dn=...] [--do=...] [--every N] [--out NPZ]
 For every grid point (MARCS model at Teff / log g / z = [M/H], alpha 0, the star's geometry), synthesizes the
 chunks with the line list of state ITER (gf / damping offsets as fitted) and the star's abundances with:
@@ -16,11 +16,11 @@ Scratch only: nothing in runs/ or state/ is written.
 import os, sys, shutil, tempfile, argparse, itertools
 from multiprocessing import Pool
 import numpy as np
-import agf_config as C
-import agf_run as R
-import agf_solve as SV
-import agf_synth as S
-import agf_lines as L
+from . import config as C
+from . import run as R
+from . import solve as SV
+from . import synth as S
+from . import lines as L
 
 SV.DRY = True
 CL = 299792.458

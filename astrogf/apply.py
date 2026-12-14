@@ -1,18 +1,18 @@
 """Step 4: write the calibrated full atomic list from the final state(s).
 
-usage: python agf_apply.py ITER OUTNAME [--average N] [--dmp-species]
+usage: python -m astrogf.apply ITER OUTNAME [--average N] [--dmp-species]
   --average N    parameter values = mean over states ITER-N+1 .. ITER (APOGEE averaged oscillating blends the same
                  way); converged parameters are unaffected
   --dmp-species  lines in WMIN-WMAX without a damping parameter of their own get their species' median fitted
                  damping offset (from well-constrained parameters: data-only sigma < 0.1 dex, >= 10 of them);
                  the gamma6 scale error is systematic per species, and medium lines in cool giants feel it
-Writes OUTNAME (.11) + .00, and OUTNAME_changes.txt (per family; rescued = started from agf_rescue.py) and OUTNAME_species.txt (damping offsets),
+Writes OUTNAME (.11) + .00, and OUTNAME_changes.txt (per family; rescued = started from astrogf.rescue) and OUTNAME_species.txt (damping offsets),
 OUTNAME_rescued.npy (indices of lines in rescued families).
 """
 import os, sys, argparse
 import numpy as np
-import agf_config as C
-import agf_lines as L
+from . import config as C
+from . import lines as L
 
 ap = argparse.ArgumentParser()
 ap.add_argument("iter", type=int)

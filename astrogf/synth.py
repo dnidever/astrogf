@@ -6,7 +6,7 @@ weight, the flux columns (fort.7 and fort.10 col 2) are 0, so only fort.10/18 ar
 """
 import os, sys, io, shutil, tempfile, contextlib
 import numpy as np
-import agf_config as C
+from . import config as C
 sys.path.insert(0, C.SYNPY)
 from synspec import synthesis   # noqa: E402
 

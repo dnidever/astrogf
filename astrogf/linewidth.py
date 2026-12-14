@@ -1,6 +1,6 @@
 """Broadening of each star from Gaussian fits to individual lines.
 
-usage: python agf_linewidth.py ITER [--stars a,b] [--chunks I0:I1] [--out PNG]
+usage: python -m astrogf.linewidth ITER [--stars a,b] [--chunks I0:I1] [--out PNG]
 For every chunk with a synthesis in runs/iterNN, finds absorption lines in the observed spectrum (local minima,
 depth 0.05-0.5, no comparable neighbour within the fit window), and fits a Gaussian + linear continuum to the same
 line in (a) the observed spectrum, (b) the corner-interpolated synspec model WITHOUT the extra broadening and
@@ -13,8 +13,8 @@ Keeps lines where all fits converge, residual rms < 15% of the depth, and the ob
 import os, sys, argparse
 import numpy as np
 from scipy.optimize import curve_fit
-import agf_config as C
-import agf_solve as SV
+from . import config as C
+from . import solve as SV
 
 CL = 299792.458
 

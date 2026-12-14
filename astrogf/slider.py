@@ -1,7 +1,7 @@
 """Interactive "what if" page: move the gf / damping of any fitted line (or a star's abundance) and see all stars'
 spectra change, from the fit's own Jacobian (no new synthesis).
 
-usage: python agf_slider.py ITER [--out DIR] [--chunks I0:I1]
+usage: python -m astrogf.slider ITER [--out DIR] [--chunks I0:I1]
   ITER   iteration whose synthesis (runs/iterNN) and Jacobian (this iteration's, or the cached one it reuses) are used
   --inline  embed every chunk's data in index.html (single file, no server needed)
   --out  report directory (default diag/slider_iterNN); open DIR/index.html (needs a web server or the artifact host,
@@ -12,11 +12,11 @@ velocity, linear continuum):
   curve of growth  M = cont * exp(-A),  A = -ln m + sum_p g_p (-J_p / m)  with g = (10^d - 1)/ln 10 for gf and
                    abundances (opacity scales with gf), g = d for damping
 J_p is the response per dex from the +DGF (0.2 dex) finite difference; both forms agree for small d. Check large
-changes with agf_try.py (exact synspec), using the JSON the page's "Copy changes" button gives.
+changes with astrogf.try (exact synspec), using the JSON the page's "Copy changes" button gives.
 """
 import os, sys, json, glob, base64, argparse
 import numpy as np
-import agf_config as C
+from . import config as C
 
 HTML = r"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -55,7 +55,7 @@ textarea{width:100%;height:120px;font:11px ui-monospace,monospace}
 <div id="wrap"><div id="plots"><div id="stat" class="small"></div><div id="canv"></div>
 <p class="small mut">Black: atlas (grey: pixels the fit ignores). Grey line: model at iteration ITER. Coloured line: model with your changes.
 Drag across a plot to zoom, double-click to reset. Ticks: blue gf, red damping, orange = changed; faint = the fit computed no derivative of that line for this star (it was judged too weak or not covered there), so moving it shows nothing in that panel. Approximation from the fit's
-Jacobian (response per dex from a +0.2 dex step): trust it to a few tenths of a dex; check bigger moves with <code>agf_try.py</code>.</p>
+Jacobian (response per dex from a +0.2 dex step): trust it to a few tenths of a dex; check bigger moves with <code>astrogf.try</code>.</p>
 <textarea id="out" style="display:none" readonly></textarea></div>
 <div id="side"><div class="sec"><h3 id="abh" class="tog">▸ Abundances <span id="abn" class="mut small"></span></h3><div id="abbox" style="display:none"><label class="small mut"><input type="checkbox" id="abonly" checked> only elements with lines in this chunk</label><div class="small mut">offset from the start, dex</div><div id="abund" class="small"></div></div></div>
 <div class="sec"><h3>Lines of this chunk</h3><div class="small mut">value = Δ log gf (or Δ log γ6) from the starting list; the fit's value is the start of the slider</div></div>
@@ -117,7 +117,7 @@ function draw() {
     g.font = '11px system-ui'; g.fillStyle = '#333'; g.fillText(SL[s] || s, L + 4, 12);
     g.fillStyle = '#666'; g.fillText(`rms ${(100 * rma).toFixed(2)}% → ${(100 * rmb).toFixed(2)}%   χ²/px ${x2a.toFixed(2)} → ${x2b.toFixed(2)}   v ${S.v.toFixed(2)} km/s`, L + 130, 12);
     const blind = D.params.filter(p => chg[p.pid] !== undefined && Math.abs(chg[p.pid] - p.val) > 1e-6 && !p.seen.includes(s)).length;
-    if (blind) { g.fillStyle = '#c92a2a'; g.fillText(`⚠ ${blind} changed line${blind > 1 ? 's' : ''} not in this star's Jacobian: effect not shown (check with agf_try.py)`, L + 520, 12); }
+    if (blind) { g.fillStyle = '#c92a2a'; g.fillText(`⚠ ${blind} changed line${blind > 1 ? 's' : ''} not in this star's Jacobian: effect not shown (check with astrogf.try)`, L + 520, 12); }
     if (sel >= 0) { const p = D.params[sel]; g.fillStyle = 'rgba(255,214,0,0.18)'; g.fillRect(X(p.lo - 0.1), T, X(p.hi + 0.1) - X(p.lo - 0.1), H1 + G + H2); }
     g.strokeStyle = '#ccc'; g.lineWidth = 1; g.strokeRect(L, T, W - L - R, H1); g.strokeRect(L, T + H1 + G, W - L - R, H2);
     g.fillStyle = '#888'; g.textAlign = 'right';
@@ -247,8 +247,8 @@ def main():
     ap.add_argument("--inline", action="store_true", help="embed all chunk data in index.html (one file; ~60 kB per chunk)")
     arg = ap.parse_args()
     it = arg.iter
-    import agf_solve as SV
-    import agf_qa as Q
+    from . import solve as SV
+    from . import qa as Q
     SV.DRY = True                               # never cache or write anything into the fit's directories
     out = (arg.out or C.ROOT + "diag/slider_iter{:02d}".format(it)).rstrip("/") + "/"
     os.makedirs(out + "data", exist_ok=True)

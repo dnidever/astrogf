@@ -10,17 +10,18 @@
 #SBATCH --mem=200G
 #SBATCH --time=24:00:00
 #SBATCH --output=logs/chain-%j.out
-# site-specific environment (Tempest): edit for another cluster; submit from the repository directory
+# site-specific environment (Tempest): edit for another cluster. Needs astrogf installed (pip install -e .)
+# in AGF_CONDA_ENV; submit from the directory the logs/ should go to
 source /mnt/shared/moduleapps/eb/Anaconda3/2022.05/etc/profile.d/conda.sh
 [ -n "$AGF_CONDA_ENV" ] && conda activate "$AGF_CONDA_ENV"
 export PYTHONUNBUFFERED=1 OMP_NUM_THREADS=1 PATH=${AGF_SYNSPEC:-$HOME/projects/synspec}/bin:$PATH
 cd ${SLURM_SUBMIT_DIR}
-if [ "$1" != "-" ]; then echo "== re-solve $1"; date; python agf_solve.py $1 2>&1 | grep -v -i warn; fi
+if [ "$1" != "-" ]; then echo "== re-solve $1"; date; python -m astrogf.solve $1 2>&1 | grep -v -i warn; fi
 for x in $2; do
   IT=${x%%:*}; MODE=${x##*:}; OPT=""; [ "$MODE" = "base" ] && OPT="--base-only"
   CH=""; [ -n "$AGF_CHUNKS" ] && CH="--chunks $AGF_CHUNKS"      # optional chunk range I0:I1 (pilot runs)
   echo "== iteration $IT $MODE"; date
-  python agf_run.py $IT ${SLURM_CPUS_PER_TASK} $OPT $CH 2>&1 | grep -v -i warn | grep -v "done, "
-  python agf_solve.py $IT $CH 2>&1 | grep -v -i warn
+  python -m astrogf.run $IT ${SLURM_CPUS_PER_TASK} $OPT $CH 2>&1 | grep -v -i warn | grep -v "done, "
+  python -m astrogf.solve $IT $CH 2>&1 | grep -v -i warn
 done
 date

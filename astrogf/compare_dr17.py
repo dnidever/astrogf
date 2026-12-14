@@ -1,6 +1,6 @@
 """Compare our fitted offsets with DR17's astrophysical Synspec list (H band only: DR17 covers 15000-17000 A).
 
-usage: python agf_compare_dr17.py ITER [DR17_BINARY]
+usage: python -m astrogf.compare_dr17 ITER [DR17_BINARY]
 For every active parameter whose family's strongest member matches a DR17 line (same species, |dlambda| < 0.02 A,
 |dE_low| < 1 cm-1): DR17 - start (gf or log gamma6) vs our fitted offset. Prints per-species medians and writes
 diag/iterNN_vs_dr17.txt.
@@ -8,8 +8,8 @@ diag/iterNN_vs_dr17.txt.
 import sys, os
 import numpy as np
 from collections import defaultdict
-import agf_config as C
-import agf_lines as L
+from . import config as C
+from . import lines as L
 
 it = int(sys.argv[1])
 dfn = sys.argv[2] if len(sys.argv) > 2 else os.path.expanduser(os.environ.get("AGF_DR17", "~/dr17_linelists/dr17atoms.11"))

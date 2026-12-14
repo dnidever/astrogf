@@ -1,7 +1,7 @@
 """Find absorption the current model cannot explain and the (far too weak) lines that could explain it.
 
-usage: python agf_rescue.py NAME OUT.txt [--max-boost 2.5]
-  NAME: a list synthesized by agf_listcmp.py run (e.g. "final"); its models (velocity + continuum fit per chunk)
+usage: python -m astrogf.rescue NAME OUT.txt [--max-boost 2.5]
+  NAME: a list synthesized by astrogf.listcmp run (e.g. "final"); its models (velocity + continuum fit per chunk)
         are compared with the atlases.
 
 Why: a line whose starting log gf is too low by 1-2 dex barely responds to a 0.2 dex perturbation, so the first
@@ -18,14 +18,14 @@ linear curve of growth: depth ~ DMIN * 10**(proxy - PROXY_MIN), DMIN being the d
 not taken. Lines found in both stars get the mean boost. A line found in one star only is dropped if, at that
 boost, it would exceed the detection level in the other star, or if the other star has no usable pixels there
 (nothing could confirm it; such features are often telluric residuals in one atlas).
-The output feeds agf_setup.py --rescue.
+The output feeds astrogf.setup --rescue.
 """
 import sys, argparse
 import numpy as np
-import agf_config as C
-import agf_lines as L
-import agf_listcmp as X
-from agf_setup import proxy
+from . import config as C
+from . import lines as L
+from . import listcmp as X
+from .setup import proxy
 
 CL = 299792.458
 THR = {s: v["feat"][0] for s, v in C.ALL_STARS.items()}      # per star: agf_config STARS "feat"

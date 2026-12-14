@@ -1,20 +1,20 @@
 """QA report of one iteration: a plot per chunk (every star: atlas, model, residual, masked pixels, parameters) and
 an HTML viewer (chunk table, prev/next, per-chunk parameter and line tables, CSV of every fitted line).
 
-usage: python agf_qa.py ITER [--out DIR] [--ncpu N] [--chunks I0:I1] [--ref ITER0] [--no-dump]
+usage: python -m astrogf.qa ITER [--out DIR] [--ncpu N] [--chunks I0:I1] [--ref ITER0] [--no-dump]
   ITER      iteration whose synthesis (runs/iterNN) is shown: the model is the state at ITER (before its step);
             the dashed line is the linearised model after the step
   --ref     also overlay the model of iteration ITER0 (e.g. 0: the starting list), grey
   --out     report directory (default diag/qa_iterNN); open DIR/index.html
-  --no-dump reuse existing diag/iterNN_dump_c*.npz (otherwise agf_solve.py ITER --dry --dump makes them)
+  --no-dump reuse existing diag/iterNN_dump_c*.npz (otherwise astrogf.solve ITER --dry --dump makes them)
 Run where the fit lives (needs runs/, state/, setup/, obs/ and the starting list AGF_ATOMLIST). The report is
 self-contained (index.html + png/ + lines.csv): copy the directory anywhere to look at it.
 """
 import os, sys, json, glob, argparse, subprocess, time
 import numpy as np
 from multiprocessing import Pool
-import agf_config as C
-import agf_lines as L
+from . import config as C
+from . import lines as L
 
 SYM = {1: "H", 2: "He", 3: "Li", 4: "Be", 5: "B", 6: "C", 7: "N", 8: "O", 9: "F", 10: "Ne", 11: "Na", 12: "Mg",
        13: "Al", 14: "Si", 15: "P", 16: "S", 17: "Cl", 18: "Ar", 19: "K", 20: "Ca", 21: "Sc", 22: "Ti", 23: "V",
@@ -305,10 +305,9 @@ def main():
     it = arg.iter
     out = (arg.out or C.ROOT + "diag/qa_iter{:02d}".format(it)).rstrip("/") + "/"
     os.makedirs(out + "png", exist_ok=True)
-    here = os.path.dirname(os.path.abspath(__file__))
     if not arg.no_dump:
         for i in [it] + ([arg.ref] if arg.ref is not None else []):
-            cmd = [sys.executable, here + "/agf_solve.py", str(i), "--dry", "--dump"]
+            cmd = [sys.executable, "-m", "astrogf.solve", str(i), "--dry", "--dump"]
             if arg.chunks:
                 cmd += ["--chunks", arg.chunks]
             print(" ".join(cmd), flush=True)
@@ -322,7 +321,7 @@ def main():
     with Pool(arg.ncpu) as pool:
         recs = pool.map(plot_chunk, [(it, c, arg.ref, out) for c in chunks], chunksize=4)
     print("plots done, {:.0f} s".format(time.time() - t0), flush=True)
-    import agf_solve as SV
+    from . import solve as SV
     st = SV.load_state(it)
     fam = C.load_families()
     if os.path.exists(C.SETUPDIR + "rescued.npz"):

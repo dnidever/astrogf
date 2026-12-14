@@ -1,6 +1,6 @@
 """Laboratory gf priors: match NIST ASD lines to the candidate families -> setup/prior_override.txt
 
-usage: python -I agf_labgf.py NIST_DIR [--apogee LINELIST.txt] [--out FILE] [--sigfac 1.0] [--bndfac 2.0] [--maxgrade D] [--dw 0.04] [--de 1.5]
+usage: python -I -m astrogf.labgf NIST_DIR [--apogee LINELIST.txt] [--out FILE] [--sigfac 1.0] [--bndfac 2.0] [--maxgrade D] [--dw 0.04] [--de 1.5]
 NIST_DIR holds one tab-delimited NIST ASD lines query per spectrum (Fe_I.tsv, ...: air wavelengths in A, log_gf, Acc,
 Ei, Ek, tp_ref; see README). Each NIST line with a log gf and an accuracy grade at least MAXGRADE is matched to a
 family when every member of the family matches a NIST line (same species, within DW A, lower level within DE cm-1;
@@ -10,10 +10,9 @@ sigma = SIGFAC x the grade's uncertainty in dex (at least 0.02), bounds centre +
 (at least 0.05): the fit can move a lab gf only within its quoted error. Run with -I (reads downloaded files).
 """
 import os, sys, glob, argparse
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np
-import agf_config as C
-import agf_lines as L
+from . import config as C
+from . import lines as L
 
 # NIST ASD accuracy grades for line strengths: fractional uncertainty
 GRADE = {"AAA": 0.003, "AA": 0.01, "A+": 0.02, "A": 0.03, "B+": 0.07, "B": 0.10, "C+": 0.18, "C": 0.25,
@@ -200,7 +199,7 @@ def main():
                     o["wc"], o["sp"], o["grade"], o["ref"] or "-", o["d"], val, dev, o["e"], sd))
         print(len(rev), "lab gf rejected by the free fit at >", arg.nsig, "sigma: dropped, listed in", rn)
     with open(fn, "w") as fo:
-        fo.write("# wave(A) code sigma lo hi centre   # species grade ref dloggf nNIST/nmembers  (agf_labgf.py, NIST ASD + APOGEE lab (grade L); sigfac {} bndfac {})\n"
+        fo.write("# wave(A) code sigma lo hi centre   # species grade ref dloggf nNIST/nmembers  (astrogf.labgf, NIST ASD + APOGEE lab (grade L); sigfac {} bndfac {})\n"
                  .format(arg.sigfac, arg.bndfac))
         for f in sorted(out, key=lambda f: out[f]["wc"]):
             o = out[f]

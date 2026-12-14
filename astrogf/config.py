@@ -7,14 +7,14 @@ import os
 
 # ---------------------------------------------------------------- paths
 # Site-specific locations come from environment variables (defaults in parentheses):
-#   AGF_ROOT     working directory for setup/, obs/, runs/, state/, diag/   (the directory of this file)
+#   AGF_ROOT     working directory for setup/, obs/, runs/, state/, diag/   (the current directory)
 #   AGF_SYNSPEC  synspec install with python/ (synple-derived package) and bin/ (synspec54)   (~/projects/synspec)
 #   AGF_MARCS    MARCS model atmospheres (mod_z*/ subdirectories)   (~/atmos/MARCS_v3_2016)
 #   AGF_ATOMLIST starting atomic list   (synspec's gfATO.19.11)
 #   AGF_ARCMOL   Arcturus molecular list (CN/CO/OH with the Arcturus calibration)   (~/turbo/arcturus/gfMOLarc.20.11)
 HOME = os.path.expanduser("~")
 _env = lambda k, d: os.path.expanduser(os.environ.get(k, d))
-ROOT = _env("AGF_ROOT", os.path.dirname(os.path.abspath(__file__))).rstrip("/") + "/"
+ROOT = _env("AGF_ROOT", os.getcwd()).rstrip("/") + "/"
 _SYN = _env("AGF_SYNSPEC", "~/projects/synspec").rstrip("/")
 SYNPY = _SYN + "/python"                                  # synple-derived python package
 SYNBIN = _SYN + "/bin"                                    # synspec54 with the ExoMol PF fix (IPFEXO=2 default)
@@ -22,7 +22,7 @@ LD = SYNPY + "/synspec/linelists/"
 ATOMLIST = _env("AGF_ATOMLIST", LD + "gfATO.19.11")      # starting atomic list (offsets are relative to this);
                                                          # AGF_ATOMLIST e.g. for a list with added lines
 SETUPDIR = ROOT + "setup/"                               # families, chunks, initial parameters
-OBSDIR = ROOT + "obs/"                                   # prepared observed spectra (agf_obs.py output)
+OBSDIR = ROOT + "obs/"                                   # prepared observed spectra (astrogf.obs output)
 RUNDIR = ROOT + "runs/"                                  # synthesis output per iteration
 STATEDIR = ROOT + "state/"                               # parameters per iteration (iterNN.npz)
 WORKDIR = ROOT + "work/"                                 # synspec scratch (one temp dir per run)
@@ -120,21 +120,21 @@ STARS = {
         mu1=False,
         molists=[_env("AGF_ARCMOL", "~/turbo/arcturus/gfMOLarc.20.11"), LD+"gfTiO.20.11", LD+"H2O-8.20.11"],
         dw=-0.02,
-        fwhm=6.0,                     # Gaussian fits to 300 isolated lines (agf_linewidth.py, fit5p2 iter 4): 5.9, 6.1 after
+        fwhm=6.0,                     # Gaussian fits to 300 isolated lines (astrogf.linewidth, fit5p2 iter 4): 5.9, 6.1 after
                                       # the method's bias; the weak-line chi2 scan (5.0) is degenerate with line depth
-        vsys=0.0,                     # obs already shifted by V0 = 82.0 km/s (agf_obs.py)
+        vsys=0.0,                     # obs already shifted by V0 = 82.0 km/s (astrogf.obs)
         sigma=0.005, floor=0.010,
         fit_abund=True, xh=ARC_XH, cno=ARC_CNO,
         proxy_t=(4286.0, 0.0), proxy_min=-14.0, strong_proxy=-12.0, mask_resid=0.05,
         feat=(0.03, 0.10, 0.01)),
-    "aldebaran": dict(                # Mayall FTS archive (agf_fts_reduce.py): mostly 14300-18170 A, S/N ~230
+    "aldebaran": dict(                # Mayall FTS archive (astrogf.fts_reduce): mostly 14300-18170 A, S/N ~230
         corners=_bilin(3927, 1.11, 3900, 4000, 1.0, 1.5, -0.25, 0.0, False),
         jac_corner=0,                 # 3900/1.0: weight 0.58
         mh=-0.37, am=0.0, vmicro=1.63,
         mu1=False,
         molists=[_env("AGF_ARCMOL", "~/turbo/arcturus/gfMOLarc.20.11"), LD+"gfTiO.20.11", LD+"H2O-8.20.11"],
         dw=-0.02,
-        fwhm=8.0,                     # Gaussian fits to 165 isolated lines (agf_linewidth.py, fit5p2 iter 4): 7.3, 8.2 after the
+        fwhm=8.0,                     # Gaussian fits to 165 isolated lines (astrogf.linewidth, fit5p2 iter 4): 7.3, 8.2 after the
                                       # method's bias, same for weak and strong lines (the chi2 scan is degenerate with depth)
         vsys=0.0,                     # obs in the rest frame (CCF against Arcturus)
         sigma=0.0, floor=0.020,       # sigma 0: per-pixel noise from the obs file. Floor 2% (was 1%): the model needs ~+0.3 dex
@@ -159,7 +159,7 @@ STARS = {
 
 
 def _apply_starfit(d):
-    """AGF_STARFIT=DIR: take each star's atmosphere and abundances from DIR/STAR.json (agf_stepfit.py, step 1).
+    """AGF_STARFIT=DIR: take each star's atmosphere and abundances from DIR/STAR.json (astrogf.stepfit, step 1).
     Model structure: bilinear in Teff / log g at the MARCS [M/H] node nearest the fitted [M/H] (abundances exact)."""
     import json
     tn = [2800, 2900, 3000, 3100, 3200, 3300, 3400, 3500, 3600, 3700, 3800, 3900, 4000] + list(range(4250, 8001, 250))

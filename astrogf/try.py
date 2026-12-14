@@ -1,7 +1,7 @@
 """Exact check of slider changes: re-synthesize the affected chunk(s) with synspec and compare with the slider's
 linear / curve-of-growth prediction.
 
-usage: python agf_try.py CHANGES.json [--ncpu N] [--out DIR]
+usage: python -m astrogf.try CHANGES.json [--ncpu N] [--out DIR]
   CHANGES.json   what the slider page's "Copy changes" button gives (iteration, changes[], abund[])
 For every chunk with a changed line (and, for abundance changes, every chunk of the run's range given by
 --chunks I0:I1, default only chunks with line changes), each star's corner models are synthesized with the changed
@@ -13,10 +13,10 @@ Nothing in the fit's own directories (runs/, state/) is written.
 import os, sys, json, shutil, argparse
 from multiprocessing import Pool
 import numpy as np
-import agf_config as C
-import agf_run as R
-import agf_solve as SV
-import agf_lines as L
+from . import config as C
+from . import run as R
+from . import solve as SV
+from . import lines as L
 
 SV.DRY = True
 

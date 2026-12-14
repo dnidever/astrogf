@@ -1,18 +1,18 @@
 """Lines in the APOGEE DR17 atomic list (15000-17000 A) with no counterpart in our starting list.
 
-usage: python agf_dr17_extra.py [DR17.11] [--missing diag/missing_X.txt] [--out diag/dr17_extra.txt]
+usage: python -m astrogf.dr17_extra [DR17.11] [--missing diag/missing_X.txt] [--out diag/dr17_extra.txt]
 A DR17 line has a counterpart if our list has a line of the same species within 0.05 A whose lower-level energy
 agrees within 50 cm-1 (our list sometimes stores E_low/E_up swapped: the smaller of the two is used).
 Only lines that matter are listed: strength proxy (agf_setup.proxy, at DR17's gf) above PROXY_MIN in the Sun or
-in Arcturus. With --missing (agf_missing.py output), each is flagged if an unexplained absorption feature lies
+in Arcturus. With --missing (astrogf.missing output), each is flagged if an unexplained absorption feature lies
 within 0.1 A, i.e. the atlases support it.
 """
 import os, argparse
 import numpy as np
-import agf_config as C
-import agf_lines as L
-from agf_setup import proxy
-from agf_listcmp import species
+from . import config as C
+from . import lines as L
+from .setup import proxy
+from .listcmp import species
 
 
 def main():

@@ -1,6 +1,6 @@
 """Step 3: Gauss-Newton update from one iteration's synthesis -> state/iter{N+1}.npz and diag/iterNN_*.txt
 
-usage: python agf_solve.py ITER [--no-prune] [--broadening STAR] [--chunks I0:I1]
+usage: python -m astrogf.solve ITER [--no-prune] [--broadening STAR] [--chunks I0:I1]
 
 Model of an observed pixel (star s, chunk c):  M = (a0 + a1 x) * [G_s * B](lambda / (1 + v/c))
   B   = sum_k w_k base_k                (corner-interpolated synthesis, current parameters)
@@ -17,7 +17,7 @@ then of any pair with |rho| > RHO_TIE the less constrained one is frozen.
 """
 import os, sys, argparse
 import numpy as np
-import agf_config as C
+from . import config as C
 
 CL = 299792.458
 
@@ -46,7 +46,7 @@ class Data:
         self.fam = C.load_families()
         self.ch = dict(np.load(C.SETUPDIR + "chunks.npz"))
         self.obs = {s: load_obs(s) for s in C.STARS if os.path.exists(C.OBSDIR + s + ".npz")}
-        rf = C.SETUPDIR + "rescued.npz"          # families started by agf_rescue.py (far too weak at the start)
+        rf = C.SETUPDIR + "rescued.npz"          # families started by astrogf.rescue (far too weak at the start)
         self.rescued = np.zeros(len(self.fam["lo"]), bool)
         if os.path.exists(rf):
             self.rescued[np.load(rf)["fam"]] = True
@@ -509,7 +509,17 @@ def main():
         np.median(np.abs(new["p_val"][m & (new["p_type"] == 1)])) if (m & (new["p_type"] == 1)).any() else 0))
 
 
-DATA = Data()
+class _LazyData:
+    """the fit's setup files, read on first use (so the module imports, and --help works, outside a fit directory)"""
+    _d = None
+
+    def __getattr__(self, k):
+        if _LazyData._d is None:
+            _LazyData._d = Data()
+        return getattr(_LazyData._d, k)
+
+
+DATA = _LazyData()
 DUMP = False
 DRY = False
 if __name__ == "__main__":

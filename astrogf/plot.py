@@ -1,6 +1,6 @@
-"""Plot diag/iterNN_dump_cXXXX.npz (from agf_solve.py --dump): atlas, current model, linearised prediction after the
+"""Plot diag/iterNN_dump_cXXXX.npz (from astrogf.solve --dump): atlas, current model, linearised prediction after the
 step, for both stars; parameter positions marked (gf blue, damping red; dashed = frozen).
-usage: python agf_plot.py DUMPFILE [OUT.png]"""
+usage: python -m astrogf.plot DUMPFILE [OUT.png]"""
 import sys
 import numpy as np
 import matplotlib
