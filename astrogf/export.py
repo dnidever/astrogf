@@ -29,13 +29,13 @@ SRC = {
     "aldebaran": dict(
         OBJECT="Aldebaran (alf Tau)", ORIGIN="Kitt Peak Mayall FTS archive (SpArc), co-added",
         REF1="SpArc archive, https://sparc.sca.iu.edu",
-        REF2="astrogf.fts_reduce co-add; spectra used listed in obs/aldebaran_reduce.txt",
+        REF2="astrogf.fts_reduce co-add; spectra in astrogf_aldebaran_reduce.txt",
         FRAME="air, rest frame (cross-correlation against Arcturus)",
         QUANT="flux / continuum (telluric-corrected)"),
     "epseri": dict(
         OBJECT="eps Eri", ORIGIN="Kitt Peak Mayall FTS archive (SpArc), co-added",
         REF1="SpArc archive, https://sparc.sca.iu.edu",
-        REF2="astrogf.fts_reduce co-add; spectra used listed in obs/epseri_reduce.txt",
+        REF2="astrogf.fts_reduce co-add; spectra in astrogf_epseri_reduce.txt",
         FRAME="air, rest frame (cross-correlation against the Sun)",
         QUANT="flux / continuum (telluric-corrected)"),
 }
@@ -81,14 +81,18 @@ def export(star, obsdir, outdir, version):
     h["CREATOR"] = ("astrogf " + version, "https://github.com/dnidever/astrogf")
     h["DATE"] = __import__("datetime").date.today().isoformat()
     for line in ("Prepared for the astrophysical log gf / damping calibration astrogf.",
-                 "Columns: WAVE (A, air), FLUX (normalized; NaN: no data), MASK (1 usable),",
-                 "TELL (telluric transmission), SIGMA (1-sigma noise, FTS co-adds only),",
-                 "NSPEC (spectra co-added). Use only MASK = 1 pixels for fitting.",
+                 "WAVE: A, air. FLUX: normalized, NaN where no data. MASK: 1 usable.",
+                 "TELL: telluric transmission. SIGMA: 1-sigma noise (FTS co-adds).",
+                 "NSPEC: spectra co-added. Fit only pixels with MASK = 1.",
                  "Please cite the original data source (REF1) when using this spectrum."):
         h.add_comment(line)
     for k in ("ORIGIN", "OBJECT"):
         tab.header[k] = h[k]
     os.makedirs(outdir, exist_ok=True)
+    rl = os.path.join(obsdir, star + "_reduce.txt")
+    if os.path.exists(rl):                                     # which archive spectra went into the co-add
+        import shutil
+        shutil.copy(rl, os.path.join(outdir, "astrogf_{}_reduce.txt".format(star)))
     fn = os.path.join(outdir, "astrogf_{}.fits.gz".format(star))
     fits.HDUList([ph, tab]).writeto(fn, overwrite=True)
     print("{:10s} {:8d} pixels, {:6.1%} usable, {:.1f}-{:.1f} A -> {} ({:.1f} MB)".format(

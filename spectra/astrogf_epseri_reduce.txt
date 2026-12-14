@@ -1,0 +1,16 @@
+# epseri (eps Eri), template sun, common FWHM 6.0 km/s, telluric cut (corrected transmission) 0.9
+# file date airmass coadds sampling(cm-1) S/N v(km/s) ccmax own_fwhm(km/s) range(A) usable telluric_power clipped status
+Mayall1.8mFTS_T15_StartRec1748_NormRes.fits 1980-08-30 1.65 4 0.051 22 - - - - - velocity CCF peak 0.37 < 0.50 (v -8.5)
+Mayall1.8mFTS_T22_StartRec1582_NormRes.fits 1982-08-01 1.53 12 0.052 20 - - - - - velocity CCF peak 0.06 < 0.50 (v +127.6)
+Mayall4mFTS_T58_StartRec0719_NormRes.fits 1991-10-22 1.33 5 0.028 10 - - - - - S/N 10 < 20
+Mayall4mFTS_T58_StartRec0731_NormRes.fits 1991-10-22 1.97 1 0.028 4 - - - - - S/N 4 < 20
+Mayall4mFTS_T58_StartRec0743_NormRes.fits 1991-10-22 2.17 5 0.028 6 - - - - - S/N 6 < 20
+Mayall1.8mFTS_T16_StartRec1680_NormRes.fits 1981-01-21 1.89 45 0.052 107 +41.63 0.808 5.0 14252-18813 0.55 0.95 27 used
+Mayall1.8mFTS_T17_StartRec1990_NormRes.fits 1980-12-20 2.59 32 0.050 53 +33.01 0.771 4.8 13886-18692 0.50 1.05 2 used
+Mayall1.8mFTS_T19_StartRec1355_NormRes.fits 1981-10-08 1.41 29 0.052 84 +2.01 0.803 5.1 14698-18813 0.62 1.25 37 used
+Mayall1.8mFTS_T19_StartRec1457_NormRes.fits 1981-10-09 1.33 38 0.052 59 +2.34 0.827 5.1 14698-18813 0.62 1.10 21 used
+Mayall4mFTS_T59_StartRec0273_NormRes.fits 1992-11-14 2.83 4 0.028 58 +17.50 0.891 2.6 14963-16375 0.35 1.20 0 used
+Mayall4mFTS_T59_StartRec0285_NormRes.fits 1992-11-14 2.09 18 0.028 136 +17.63 0.935 2.6 14963-16375 0.35 0.85 0 used
+Mayall4mFTS_T59_StartRec0441_NormRes.fits 1992-11-15 2.87 4 0.028 57 +18.00 0.880 2.6 14963-16375 0.35 1.25 0 used
+Mayall4mFTS_T59_StartRec0453_NormRes.fits 1992-11-15 2.10 16 0.028 131 +18.11 0.934 2.6 14963-16375 0.35 0.85 0 used
+Mayall4mFTS_T59_StartRec0609_NormRes.fits 1992-11-16 1.68 8 0.028 75 +18.53 0.919 2.6 14963-16375 0.35 0.80 0 used

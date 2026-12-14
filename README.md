@@ -7,6 +7,11 @@ Every star is an entry of `STARS` in `astrogf.config`; `AGF_STARS` (e.g. `sun,ar
 configuration (`WMIN`, `WMAX` in `astrogf.config`) and prepared spectra cover 9000–18000 Å. Synthesis runs on a SLURM
 cluster. External inputs (atlases, atmospheres, synspec) are described in [DATA.md](DATA.md).
 
+## Data products
+The four prepared spectra (Sun, Arcturus, Aldebaran, ε Eri; 0.76–1.82 µm, normalized, air wavelengths, rest
+frame, with usable-pixel masks) are in [`spectra/`](spectra/) as gzipped FITS tables, readable with
+`astropy.io.fits`. See [spectra/README.md](spectra/README.md).
+
 ## Installation
 ```
 git clone https://github.com/dnidever/astrogf
