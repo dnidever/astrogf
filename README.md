@@ -124,6 +124,7 @@ relative abundances fixed; it becomes the step-1 fitter (priors on Teff and log 
 ## Pipeline
 ```
 # prepare observations (wherever the atlases are; copy obs/ to the cluster)
+python -m astrogf.download all --dest data     # atlases, SpArc spectra, NIST/APOGEE lab gf (see DATA.md)
 python -I -m astrogf.obs arcturus ARCTURUS_DIR
 python -I -m astrogf.obs sun NSO_NIRATL_DIR NSO_PHOTATL_DIR
 python -I -m astrogf.fts_reduce aldebaran "alf Tau" arcturus SPARC_FITS_DIR    # needs obs/sun.npz (telluric model)

@@ -1,11 +1,15 @@
 # Data and external inputs
 
 Nothing here is in the repository. Each input is listed with where it comes from and which step uses it.
+`python -m astrogf.download all --dest data` fetches all the downloadable inputs (atlases, SpArc spectra, NIST and
+APOGEE lab gf tables; about 100 MB, slowly: the NSO server blocks fast downloads), each into its own directory, and
+its help (`-h`) lists the commands that turn them into `obs/` and the lab gf priors. Synspec, MARCS and the line lists are not
+included.
 
 ## Observed spectra (`astrogf.obs` → `obs/{sun,arcturus}.npz`)
 - **Arcturus**: Hinkle, Wallace, Livingston & Ayres (1995), *Infrared Atlas of the Arcturus Spectrum, 0.9–5.3 µm*
-  (KPNO FTS), the `ab*` page files. `astrogf.obs` also needs `atlasvel.py` (per-block and per-season velocity
-  corrections) in the same directory. The result is shifted to the star's rest frame with V0 = 82.0 km/s.
+  (KPNO FTS), the `ab*` page files. `astrogf.obs` applies `astrogf.atlasvel` (per-block and per-season velocity
+  corrections, derived from the atlas against the models). The result is shifted to the star's rest frame with V0 = 82.0 km/s.
 - **Sun, disk centre**: NSO/KPNO FTS atlases, ftp/https from NSO (`ftp.nso.edu`, `pub/atlas/`):
   - `photatl` (Wallace, Hinkle & Livingston, photospheric atlas, `wn*` files): about 0.74–1.8 µm.
   - `niratl` (Livingston & Wallace 1991, near-IR atlas): about 1.1–5.4 µm.

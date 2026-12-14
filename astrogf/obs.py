@@ -1,6 +1,6 @@
 """Prepare observed spectra as compact npz files (run locally, where the atlases are; then copy obs/ to Tempest).
 
-usage: python -I -m astrogf.obs arcturus ARCTURUS_DIR      (dir with atlas/ab*. and atlasvel.py)
+usage: python -I -m astrogf.obs arcturus ARCTURUS_DIR      (dir with atlas/ab*., from python -m astrogf.download arcturus)
        python -I -m astrogf.obs sun NSO_DIR [NSO_DIR ...]   (dirs with NSO ph*/wn* files)
 
 Output obs/{star}.npz: wave (A, in the synthesis frame: air, star at rest up to a small residual velocity),
@@ -36,14 +36,12 @@ def _box(y, n):
 
 def arcturus(d, dlnl=2.0e-6, trim=0.5, ntap=7, maxdiff=0.04):
     """Hinkle atlas: summer and winter (telluric-corrected) spectra of every page, merged onto one ln-lambda grid.
-    Each page/season: per-block velocity correction (atlasvel.py), page edges (trim cm-1) dropped, usable where
+    Each page/season: per-block velocity correction (astrogf.atlasvel), page edges (trim cm-1) dropped, usable where
     T > TMIN and 0.02 < flux < 1.15, weight T^2 tapered to zero over ntap pixels towards every mask/page edge.
     Where the contributions disagree (5-pixel mean |deviation| > maxdiff/2, i.e. |summer - winter| > maxdiff)
     the pixel is masked: a telluric residual in one season. Interleaving the two seasons point by point (as before)
     made the spectrum zig-zag by the 1-3% summer-winter differences."""
-    ns = {}
-    exec(open(os.path.join(d, "atlasvel.py")).read(), ns)
-    sigfac = ns["sigfac"]
+    from .atlasvel import sigfac
     segs = []
     for f in sorted(glob.glob(os.path.join(d, "atlas", "ab*."))):
         s0 = float(f.split("ab")[-1][:-1])
