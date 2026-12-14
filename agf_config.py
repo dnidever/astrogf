@@ -153,6 +153,34 @@ STARS = {
         proxy_t=(4600.0, 1.2), proxy_min=-14.0, strong_proxy=-12.0, mask_resid=0.04,
         feat=(0.03, 0.08, 0.008)),
 }
+
+
+def _apply_starfit(d):
+    """AGF_STARFIT=DIR: take each star's atmosphere and abundances from DIR/STAR.json (agf_stepfit.py, step 1).
+    Model structure: bilinear in Teff / log g at the MARCS [M/H] node nearest the fitted [M/H] (abundances exact)."""
+    import json
+    tn = [2800, 2900, 3000, 3100, 3200, 3300, 3400, 3500, 3600, 3700, 3800, 3900, 4000] + list(range(4250, 8001, 250))
+    for star, s in STARS.items():
+        fn = os.path.join(d, star + ".json")
+        if star == "sun" or not os.path.exists(fn):
+            continue
+        q = json.load(open(fn))["params"]
+        t, g, mh = q["teff"], q["logg"], q["mh"]
+        pp = os.path.basename(s["corners"][0][0]).startswith("p")
+        i = max(0, min(len(tn) - 2, sum(x <= t for x in tn) - 1))
+        g0 = min(max(int(g / 0.5) * 0.5, 3.5 if pp else -0.5), 5.0 if pp else 2.5)
+        z = round(mh / 0.25) * 0.25
+        s["corners"] = _bilin(t, g, tn[i], tn[i + 1], g0, g0 + 0.5, z, s["am"], pp)
+        s["jac_corner"] = max(range(4), key=lambda k: s["corners"][k][1])
+        xm = {int(k): v for k, v in q["xm"].items()}
+        s.update(mh=mh, vmicro=q["vt"], fwhm=q["fwhm"], starfit=fn,
+                 xh={k: mh + v for k, v in xm.items() if k not in (6, 7, 8)},
+                 cno={k: _SOL_CNO[k] + mh + xm[k] for k in (6, 7, 8) if k in xm})
+
+
+_SOL_CNO = {6: 8.39, 7: 7.78, 8: 8.66}      # Grevesse, Asplund & Sauval 2007 (synspec atomic.solar)
+if os.environ.get("AGF_STARFIT"):
+    _apply_starfit(_env("AGF_STARFIT", ""))
 ALL_STARS = STARS
 STARS = {k: ALL_STARS[k] for k in os.environ.get("AGF_STARS", "sun,arcturus,aldebaran,epseri").split(",") if k}
 PROXY_MIN = {k: v["proxy_min"] for k, v in ALL_STARS.items()}

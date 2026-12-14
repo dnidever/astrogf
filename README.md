@@ -101,6 +101,7 @@ relative abundances fixed; it becomes the step-1 fitter (priors on Teff and log 
 | `agf_slider.py` | interactive what-if page: `python agf_slider.py ITER [--chunks I:J] [--inline]` → `diag/slider_iterNN/`. Sliders for each fitted line's gf / damping and each star's free abundances redraw all stars' models from the fit's own Jacobian (linear, or curve of growth where opacity scales as 10^Δ); "Copy changes" gives JSON for `agf_try.py`. Without `--inline` it loads `data/cNNNN.json` (serve the directory); with it, one self-contained file (~60 kB per chunk) |
 | `agf_try.py` | exact check of slider changes: `python agf_try.py changes.json` re-synthesizes the affected chunks with synspec (scratch dir, nothing in runs/ or state/ is touched) → `diag/try/try_cNNNN.png` with fit, exact and slider models, and the rms of each |
 | `agf_labgf.py` | lab gf priors → `setup/prior_override.txt`: `python -I agf_labgf.py labgf/nist --apogee labgf/apogee/linelist.20200921.nlte.txt [--free diag/iterNN_params.txt]`. Matches NIST ASD lines (graded) and the APOGEE DR17 master list's lab gf (Ruffoni, Pickering, Lawler, Wood, ...; they supersede NIST) to the families member by member (species, wavelength, both levels; HFS components counted once). Each lab family gets a prior centred on the lab gf with σ = the lab error and bounds ±2σ, and starts there. `--free`: a fit without lab priors; lab gf it rejects at > 3σ (data pinning the gf, grades better than A exempt) are dropped and listed in `*_review.txt` |
+| `agf_stepfit.py` | step 1: one star's [M/H], vmicro, broadening and [X/M] (Teff / log g fixed or with priors) against a fixed line list; trilinear MARCS interpolation, per-chunk velocity and continuum → `stars/STAR.json` |
 | `agf_starfit.py` | a star's atmosphere with the line list fixed: `python agf_starfit.py STAR ITER NCPU --teff=... --logg=... --mh=... --vmicro=... --dc=... --dn=... --do=...` synthesizes every grid point (MARCS model at Teff / log g / [M/H], all abundances scaled by [M/H], C/N/O offsets on the star's configured values), fits velocity and continuum, and prints χ² (all pixels, and pixels the reference model fits within 0.10) and a quadratic-surface minimum → `diag/starfit_STAR.npz` (also χ² per chunk). Scratch only |
 | `agf_iter.sbatch` | one iteration (run + solve) on one node |
 | `agf_chain.sbatch` | several iterations in one job: `sbatch agf_chain.sbatch - "8:jac 9:base 10:jac"` |
@@ -131,11 +132,14 @@ The staged calibration (see "Calibration strategy") with separate `AGF_ROOT` per
 export AGF_ROOT=$PWD/fit6s AGF_STARS=sun
 python agf_setup.py --rescue fit6s/setup/rescue_sun.txt     # rescue lines with "sun" in their stars column
 sbatch --export=ALL agf_chain.sbatch - "0:jac 1:jac 2:base 3:jac 4:base 5:jac 6:base"
-# step 1: each other star against the step-0 list (N = last iteration of fit6s)
-python agf_starfit.py aldebaran N 128 --teff=... --logg=... --mh=... --vmicro=... --dc=... --dn=... --do=...
-# step 2: all stars, warm start from step 0, star parameters from step 1 in agf_config.py
-export AGF_ROOT=$PWD/fit6a AGF_STARS=sun,arcturus,aldebaran,epseri
-python agf_setup.py --init-state fit6s/state/iterN.npz --init-families fit6s/setup/families.npz
+# step 1: each other star against the step-0 list (N = last iteration of fit6s): [M/H], vmicro, broadening, [X/M]
+# (C, N, O included) with Teff and log g held at the literature values (--fix: a prior alone does not hold log g,
+# the giants' H-band spectra pull it 0.2-1 dex low)
+python agf_stepfit.py arcturus N 64 --chunks 264:450 --every 2 --fix teff,logg --out fit6s/stars/arcturus.json
+# step 2: all stars, warm start from step 0, star parameters from step 1 (AGF_STARFIT: a directory of STAR.json;
+# the model structure is taken at the MARCS [M/H] node nearest the fitted [M/H], the abundances exactly)
+export AGF_ROOT=$PWD/fit7 AGF_STARS=sun,arcturus,aldebaran,epseri AGF_STARFIT=$PWD/fit7/starfit
+python agf_setup.py --rescue fit7/setup/rescue_final.txt --init-state fit6s/state/iterN.npz --init-families fit6s/setup/families.npz
 ```
 
 ## Approximations to know about
