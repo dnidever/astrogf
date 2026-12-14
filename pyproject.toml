@@ -20,6 +20,7 @@ Homepage = "https://github.com/dnidever/astrogf"
 [project.scripts]
 astrogf-addlines = "astrogf.addlines:main"
 astrogf-download = "astrogf.download:main"
+astrogf-export = "astrogf.export:main"
 astrogf-dr17-extra = "astrogf.dr17_extra:main"
 astrogf-fts-reduce = "astrogf.fts_reduce:main"
 astrogf-labgf = "astrogf.labgf:main"
