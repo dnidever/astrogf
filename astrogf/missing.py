@@ -75,6 +75,8 @@ def main():
                 continue
             ow, of, owt, use, mods = r
             M, v = mods[(arg.name, ab)]
+            o = X.G["obs"][star]
+            T = np.interp(ow, o["wave"], o["tell"].astype(float)) if "tell" in o else np.ones(len(ow))
             rs, lo, hi = extrema(ow, np.where(use, of - M, np.nan), THR[star])
             for i in lo:
                 if not (ch["c0"][c] <= ow[i] < ch["c1"][c]):
@@ -87,13 +89,13 @@ def main():
                     typ = "weak"
                 else:
                     typ = "missing"
-                feats.append((float(lr), star, typ, D))
+                feats.append((float(lr), star, typ, D, float(T[i])))
             for i in hi:
                 if not (ch["c0"][c] <= ow[i] < ch["c1"][c]):
                     continue
                 if M[i] / np.median(M[max(0, i - 200):i + 200]) > 1 - THR[star]:
                     continue                                 # model has no absorption here: continuum issue
-                feats.append((float(ow[i] / (1 + v / CL)), star, "spurious", -float(rs[i])))
+                feats.append((float(ow[i] / (1 + v / CL)), star, "spurious", -float(rs[i]), float(T[i])))
     # one broad or noisy feature gives several extrema: within a star keep the deepest of same-sign features
     # closer than 0.2 A (the type of the deepest wins)
     feats.sort(key=lambda f: (f[1], f[2] == "spurious", f[0]))
@@ -110,15 +112,15 @@ def main():
     feats.sort()
     rows, used = [], np.zeros(len(feats), bool)
     rank = {"missing": 0, "poor": 1, "weak": 2, "spurious": 3}
-    for i, (wv, star, typ, D) in enumerate(feats):
+    for i, (wv, star, typ, D, T) in enumerate(feats):
         if used[i]:
             continue
-        grp = [i]
+        grp, seen = [i], {star}
         for j in range(i + 1, len(feats)):
             if feats[j][0] - wv > 0.04:
                 break
-            if not used[j] and feats[j][1] != star and (feats[j][2] == "spurious") == (typ == "spurious"):
-                grp.append(j); break
+            if not used[j] and feats[j][1] not in seen and (feats[j][2] == "spurious") == (typ == "spurious"):
+                grp.append(j); seen.add(feats[j][1])
         used[grp] = True
         ds = {feats[g][1]: feats[g][3] for g in grp}
         t = min((feats[g][2] for g in grp), key=lambda q: rank[q])
@@ -126,12 +128,14 @@ def main():
         near = ";".join("{:.3f}:{}:{:+.2f}:{:.2f}eV".format(w[q], X.species(a["v"][idx[q], 1]) if hasattr(X, "species") else a["v"][idx[q], 1],
                                                           a["v"][idx[q], 2], min(abs(a["v"][idx[q], 3]), abs(a["v"][idx[q], 5])) / 8065.54)
                         for q in k)
-        rows.append((np.mean([feats[g][0] for g in grp]), t, [ds.get(s, np.nan) for s in SL], near))
+        tmin = min(feats[g][4] for g in grp)
+        rows.append((np.mean([feats[g][0] for g in grp]), t, [ds.get(s, np.nan) for s in SL], near, tmin))
     with open(arg.out, "w") as fh:
         fh.write("# wave(A,air,rest) type " + " ".join("depth_" + s for s in SL) +
-                 " nearest_list_lines(wave:species:loggf:Elow)\n")
+                 " tell_min nearest_list_lines(wave:species:loggf:Elow)\n"
+                 "# tell_min: lowest telluric transmission at the feature among the stars that show it (< 0.9: suspect)\n")
         for r in rows:
-            fh.write("{:.3f} {:8s} {} {}\n".format(r[0], r[1], " ".join("{:6.3f}".format(d) for d in r[2]), r[3]))
+            fh.write("{:.3f} {:8s} {} {:5.2f} {}\n".format(r[0], r[1], " ".join("{:6.3f}".format(d) for d in r[2]), r[4], r[3]))
     nst = lambda r: int(np.isfinite(r[2]).sum())
     print("features by type (total; seen in 1 / 2 / 3+ stars; per star):")
     for t in ("missing", "poor", "weak", "spurious"):
@@ -144,10 +148,14 @@ def main():
         rr = [r for r in rows if b0 <= r[0] < b1]
         print("  {:5d}-{:5d}  {:4d} {:4d} {:4d}".format(b0, b1, sum(r[1] == "missing" for r in rr),
                                                      sum(r[1] == "poor" for r in rr), sum(r[1] == "spurious" for r in rr)))
+    print("missing features by number of stars, telluric-clean (tell_min >= 0.9) / suspect:")
+    for n in (1, 2, 3, 4):
+        rr = [r for r in rows if r[1] == "missing" and nst(r) == n]
+        print("  {} star(s): {:4d} clean, {:4d} suspect".format(n, sum(r[4] >= 0.9 for r in rr), sum(r[4] < 0.9 for r in rr)))
     print("strongest missing features seen in two or more stars:")
     rr = sorted([r for r in rows if r[1] == "missing" and nst(r) >= 2], key=lambda r: -np.nansum(r[2]))
     for r in rr[:20]:
-        print("  {:.3f}  ".format(r[0]) + "  ".join("{} {:.3f}".format(s, d) for s, d in zip(SL, r[2]) if np.isfinite(d)))
+        print("  {:.3f}  T {:4.2f}  ".format(r[0], r[4]) + "  ".join("{} {:.3f}".format(s, d) for s, d in zip(SL, r[2]) if np.isfinite(d)))
     print("wrote", arg.out, len(rows), "features")
 
 
