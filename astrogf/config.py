@@ -65,6 +65,15 @@ ABU_FIXED = [6, 7, 8]                 # C, N, O: set by molecules (Smith+13), ne
 ABU_FIXED += [int(z) for z in os.environ.get("AGF_ABU_FIXED", "").split(",") if z]   # e.g. 23,58,60: set in step 1
 ABU_MIN_FAM = 5                       # free a star's abundance (fit_abund stars) only if >= this many active gf families
 VEL_PRIOR_SIG = 0.5                   # km/s, per-chunk velocity shift prior around the star's systemic value
+# AGF_FEATMASK=FILE: rest-frame windows (wave_A half_width_A [comment]) excluded from every star's fit: confirmed
+# absorption features with no identified carrier (astrogf.missing + review), so they cannot pull the gf / damping
+# of neighbouring lines
+FEATURE_MASK = []
+if os.environ.get("AGF_FEATMASK"):
+    for _l in open(os.path.expanduser(os.environ["AGF_FEATMASK"])):
+        _q = _l.split("#")[0].split()
+        if len(_q) >= 2:
+            FEATURE_MASK.append((float(_q[0]), float(_q[1])))
 OBS_MINRUN = 6                        # usable-pixel runs shorter than this are dropped (telluric-mask slivers)
 VEL_MAX = 2.0                         # km/s, hard limit on a chunk velocity about vsys (in sparse chunks the velocity
                                       # can lock onto the wrong line: +-10 km/s at 17643 / 17900 A in Arcturus)
@@ -156,6 +165,20 @@ STARS = {
         fit_abund=True, xh={}, cno={},
         proxy_t=(4600.0, 1.2), proxy_min=-14.0, strong_proxy=-12.0, mask_resid=0.04,
         feat=(0.03, 0.08, 0.008)),
+    "muleo": dict(                    # check star, not in the default AGF_STARS. Mayall FTS archive: 2 scans (1978, 1980),
+                                      # 14200-18270 A, S/N ~45-60. Gaia FGK benchmark (Heiter+2015 Teff/logg, Jofre+2014 [Fe/H])
+        corners=_bilin(4474, 2.51, 4250, 4500, 2.5, 3.0, 0.25, 0.0, False),
+        jac_corner=1,                 # 4500/2.5: weight 0.88
+        mh=0.25, am=0.0, vmicro=1.28,
+        mu1=False,
+        molists=[_env("AGF_ARCMOL", "~/turbo/arcturus/gfMOLarc.20.11"), LD+"gfTiO.20.11", LD+"H2O-8.20.11"],
+        dw=-0.02,
+        fwhm=8.0,                     # starting guess (6 km/s common instrumental + macroturbulence): fitted by stepfit
+        vsys=0.0,                     # obs in the rest frame (CCF against Aldebaran)
+        sigma=0.0, floor=0.010,
+        fit_abund=True, xh={}, cno={},
+        proxy_t=(4474.0, 0.3), proxy_min=-14.0, strong_proxy=-12.0, mask_resid=0.05,
+        feat=(0.03, 0.10, 0.01)),
 }
 
 

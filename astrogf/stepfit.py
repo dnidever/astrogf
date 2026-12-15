@@ -154,6 +154,21 @@ def main():
     fam = SV.DATA.fam
     a = L.read(C.ATOMLIST)
     dgf, ddm = R.line_offsets(a, st, fam)
+    # --lab-only elements: their lab lines go back to the lab gf (the prior centre of the lab file), so that the
+    # abundance is measured on the lab scale, not on gf values the line-list fit may have traded against it
+    labz0 = [int(z) for z in filter(None, arg.lab_only.split(","))]
+    if labz0:
+        cen = 0.5 * (fam["lo"] + fam["hi"])
+        code = a["v"][fam["flat"][fam["off"][:-1]], 1]
+        nset = 0
+        for l in open(arg.labfile or C.SETUPDIR + "prior_override.txt"):
+            q = l.split("#")[0].split()
+            if len(q) < 6 or int(float(q[1])) not in labz0:
+                continue
+            for f in np.where((np.abs(cen - float(q[0])) < 0.05) & (np.abs(code - float(q[1])) < 0.005))[0]:
+                j = fam["flat"][fam["off"][f]:fam["off"][f + 1]]
+                dgf[j] = float(q[5]); nset += 1
+        print("lab-only elements: {} lab families set to their lab gf".format(nset), flush=True)
     ch = SV.DATA.ch
     nc = len(ch["c0"])
     c0, c1 = (0, nc) if arg.chunks is None else map(int, arg.chunks.split(":"))
