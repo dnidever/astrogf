@@ -117,8 +117,8 @@ def obs_window(star, f0, f1):
     if C.PER_ANGSTROM and len(w) > 2:
         wt *= np.clip(np.gradient(w), 0, 5*C.REF_DLAM) / C.REF_DLAM
     ok = ok.astype(bool).copy()
-    for wm, hw in C.FEATURE_MASK:            # unidentified features (obs are in the rest frame to < 1 km/s)
-        if f0 - hw <= wm <= f1 + hw:
+    for wm, hw, ms in C.FEATURE_MASK:        # unidentified features (obs are in the rest frame to < 1 km/s)
+        if (ms is None or ms == star) and f0 - hw <= wm <= f1 + hw:
             ok &= np.abs(w - wm) > hw
     return w[ok], f[ok], wt[ok]
 

@@ -18,7 +18,7 @@ Per spectrum:
      the common FWHM and raised to a power fitted per spectrum (airmass, humidity), is divided out; pixels where
      the corrected transmission is below --tcut (0.90) are masked. (--tmin only selects the pixels of the first
      continuum and velocity.)
-  4. continuum: first 90th percentile of the usable flux in 3 A bins; then, iterated with the co-add, a smooth
+  4. continuum: first 90th percentile of the usable flux in 3 A bins (--cont-bin); then, iterated with the co-add, a smooth
      (5 A bins) ratio of each spectrum to the co-add, so all spectra share one continuum; filter edges (continuum
      below 30% of its maximum) masked.
   5. velocity: cross-correlation of 1 - flux with the template (rest frame) on usable pixels; parabolic peak.
@@ -115,6 +115,8 @@ def main():
     ap.add_argument("--tcut", type=float, default=0.90, help="corrected pixels need (smoothed) transmission >= this")
     ap.add_argument("--wmin", type=float, default=9000.0)
     ap.add_argument("--wmax", type=float, default=18170.0)
+    ap.add_argument("--cont-bin", type=float, default=3.0, help="first-continuum bin (A); needs >= 20 usable points "
+                    "per bin, so coarsely sampled spectra need wider bins")
     ap.add_argument("--min-cc", type=float, default=0.5, help="reject spectra whose velocity CCF peak is lower")
     arg = ap.parse_args()
 
@@ -161,7 +163,7 @@ def main():
         T0 = np.interp(w, tw_tell, tt, left=0.0, right=0.0) ** X
         inr = (w >= arg.wmin) & (w <= arg.wmax) & np.isfinite(f) & (np.interp(w, tw_tell, tt, left=-1, right=-1) >= 0)
         ok = inr & (T0 >= arg.tmin)
-        cont = continuum(w, f, ok)
+        cont = continuum(w, f, ok, arg.cont_bin)
         if cont is None:
             log.append((s, None, "no usable pixels")); continue
         edge = cont > 0.3 * np.max(conv(cont, np.ones(51) / 51))   # filter edges

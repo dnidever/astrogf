@@ -168,6 +168,7 @@ def nuisance(wave, Bb, ow, of, owt, vsys):
         num = np.sum(owt * dv * res) - (v - vsys) / C.VEL_PRIOR_SIG**2
         den = np.sum(owt * dv * dv) + 1 / C.VEL_PRIOR_SIG**2
         v += float(np.clip(num / den, -1.0, 1.0))
+        v = float(np.clip(v, vsys - C.VEL_MAX, vsys + C.VEL_MAX))   # same limit as the line-list fit (solve)
     lm = ow / (1 + v / CL)
     m = np.interp(lm, wave, Bb)
     A = np.vstack([m, x * m]).T

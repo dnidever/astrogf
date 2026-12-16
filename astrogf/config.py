@@ -12,6 +12,7 @@ import os
 #   AGF_MARCS    MARCS model atmospheres (mod_z*/ subdirectories)   (~/atmos/MARCS_v3_2016)
 #   AGF_ATOMLIST starting atomic list   (synspec's gfATO.19.11)
 #   AGF_ARCMOL   Arcturus molecular list (CN/CO/OH with the Arcturus calibration)   (~/turbo/arcturus/gfMOLarc.20.11)
+#   AGF_SUNMOL   molecular list of the Sun and eps Eri   (SYNPY/synspec/linelists/gfMOLsun.20.11)
 HOME = os.path.expanduser("~")
 _env = lambda k, d: os.path.expanduser(os.environ.get(k, d))
 ROOT = _env("AGF_ROOT", os.getcwd()).rstrip("/") + "/"
@@ -65,15 +66,16 @@ ABU_FIXED = [6, 7, 8]                 # C, N, O: set by molecules (Smith+13), ne
 ABU_FIXED += [int(z) for z in os.environ.get("AGF_ABU_FIXED", "").split(",") if z]   # e.g. 23,58,60: set in step 1
 ABU_MIN_FAM = 5                       # free a star's abundance (fit_abund stars) only if >= this many active gf families
 VEL_PRIOR_SIG = 0.5                   # km/s, per-chunk velocity shift prior around the star's systemic value
-# AGF_FEATMASK=FILE: rest-frame windows (wave_A half_width_A [comment]) excluded from every star's fit: confirmed
+# AGF_FEATMASK=FILE: rest-frame windows (wave_A half_width_A [star] [# comment]) excluded from the fit (every star's,
+# or only STAR's): confirmed
 # absorption features with no identified carrier (astrogf.missing + review), so they cannot pull the gf / damping
 # of neighbouring lines
 FEATURE_MASK = []
 if os.environ.get("AGF_FEATMASK"):
     for _l in open(os.path.expanduser(os.environ["AGF_FEATMASK"])):
         _q = _l.split("#")[0].split()
-        if len(_q) >= 2:
-            FEATURE_MASK.append((float(_q[0]), float(_q[1])))
+        if len(_q) >= 2:                  # optional third column: the one star the window applies to
+            FEATURE_MASK.append((float(_q[0]), float(_q[1]), _q[2] if len(_q) > 2 else None))
 OBS_MINRUN = 6                        # usable-pixel runs shorter than this are dropped (telluric-mask slivers)
 VEL_MAX = 2.0                         # km/s, hard limit on a chunk velocity about vsys (in sparse chunks the velocity
                                       # can lock onto the wrong line: +-10 km/s at 17643 / 17900 A in Arcturus)
@@ -114,7 +116,7 @@ STARS = {
         jac_corner=2,                 # 5750/4.5 has the largest weight (0.78)
         mh=0.0, am=0.0, vmicro=1.0,   # disk-centre microturbulence: check with weak Fe I widths
         mu1=True,                     # disk-centre specific intensity (NSO atlases are disk centre)
-        molists=[LD+"gfMOLsun.20.11"],
+        molists=[_env("AGF_SUNMOL", LD+"gfMOLsun.20.11")],
         dw=-0.01,                     # synthesis step (negative: uniform in ln lambda, |dw| A at mid-chunk)
         fwhm=4.25,                    # km/s Gaussian (macroturbulence + FTS): weak-line scan at iter 7 (all lines at iter 0: 4.5)
         vsys=0.3,                     # km/s prior centre for the chunk velocity (grav. redshift - conv. blueshift)
@@ -157,7 +159,7 @@ STARS = {
         jac_corner=0,                 # 5000/4.5: weight 0.53
         mh=-0.09, am=0.0, vmicro=1.14,
         mu1=False,
-        molists=[LD+"gfMOLsun.20.11"],
+        molists=[_env("AGF_SUNMOL", LD+"gfMOLsun.20.11")],
         dw=-0.01,
         fwhm=8.5,                     # 6 km/s instrumental + v sin i + macroturbulence: weak-line scan, base-only iter 0
         vsys=0.0,                     # obs in the rest frame (CCF against the Sun)
@@ -178,6 +180,46 @@ STARS = {
         sigma=0.0, floor=0.010,
         fit_abund=True, xh={}, cno={},
         proxy_t=(4474.0, 0.3), proxy_min=-14.0, strong_proxy=-12.0, mask_resid=0.05,
+        feat=(0.03, 0.10, 0.01)),
+    "dubhe": dict(                    # alf UMa, K0 III. Mayall 1.8 m FTS archive, one RG715 scan (1979, SpArc #1317), 0.40 cm-1
+                                      # (R ~24k at 1.05 um, ~15k at 1.6 um), 9000-18170 A, S/N ~55-80, Kitt Peak telluric divided
+                                      # out (astrogf.fts_reduce --fwhm 16 --cont-bin 8). The only broad Y/J FTS spectrum of a
+                                      # third FGK star in SpArc. Teff / log g: interferometric R (~28 Rsun) and L (~316 Lsun),
+                                      # M ~4 Msun -> ~4630 K, ~2.2 (approximate: a prior, not a benchmark). F-type companion
+                                      # (alf UMa B) contributes a few % of the J/H flux.
+        corners=_bilin(4630, 2.2, 4500, 4750, 2.0, 2.5, -0.25, 0.0, False),
+        jac_corner=1,
+        mh=-0.2, am=0.0, vmicro=1.5,
+        mu1=False,
+        molists=[_env("AGF_ARCMOL", "~/turbo/arcturus/gfMOLarc.20.11"), LD+"gfTiO.20.11", LD+"H2O-8.20.11"],
+        dw=-0.02,
+        fwhm=17.0,                    # starting guess (16 km/s common instrumental + macroturbulence): fitted by stepfit
+        vsys=0.0,                     # obs in the rest frame (CCF against Arcturus)
+        sigma=0.0, floor=0.015,       # per-pixel noise from the obs file; floor 1.5%: one scan, R ~20k, the per-pixel
+                                      # noise is correlated over ~10 grid pixels, so it is down-weighted against the atlases
+        fit_abund=True, xh={}, cno={},
+        proxy_t=(4630.0, 0.2), proxy_min=-14.0, strong_proxy=-12.0, mask_resid=0.05,
+        feat=(0.03, 0.10, 0.01)),
+    "tenleo": dict(                   # 10 Leo (HD 83240), K1 III. CRIRES-POP (VLT/CRIRES, R ~96k), Nicholls+2017 (VizieR
+                                      # J/A+A/598/A79): telluric-corrected, normalised, vacuum, rest frame; 9624-13446 and
+                                      # 14087-18114 A. Air, common grid (scripts_tenleo_build.py): usable where the Kitt Peak
+                                      # transmission > 0.95; gap edges and flux > 1.06 cut.
+                                      # Parameters (2026-12-15 literature check): Teff 4682 (Mishenina+2006, line-depth
+                                      # ratios) vs 4801+-89 (da Silva+2011, Fe excitation) -> adopt 4740 (midpoint, +-60).
+                                      # log g: spectroscopic 2.45 (Mishenina) / 2.83+-0.23 (da Silva; flagged inconsistent by
+                                      # Zendel+2023); trigonometric from L ~63 Lsun (59.35 at 75 pc scaled to Gaia EDR3
+                                      # 77.3 pc), M ~2 Msun (Mishenina+2006), Teff 4740 -> 2.60. [Fe/H] -0.02 / -0.03.
+        corners=_bilin(4740, 2.60, 4500, 4750, 2.5, 3.0, 0.0, 0.0, False),
+        jac_corner=1,                 # 4750/2.5: weight 0.77
+        mh=-0.02, am=0.0, vmicro=1.3,
+        mu1=False,
+        molists=[_env("AGF_ARCMOL", "~/turbo/arcturus/gfMOLarc.20.11"), LD+"gfTiO.20.11", LD+"H2O-8.20.11"],
+        dw=-0.02,
+        fwhm=7.0,                     # starting guess (resolution matches the Arcturus atlas): fitted by stepfit
+        vsys=0.0,                     # obs in the rest frame (CN-line velocity -0.25 km/s)
+        sigma=0.0, floor=0.008,       # per-pixel noise from the file (0.002-0.005); floor for telluric/continuum residuals
+        fit_abund=True, xh={}, cno={},
+        proxy_t=(4740.0, 0.3), proxy_min=-14.0, strong_proxy=-12.0, mask_resid=0.05,
         feat=(0.03, 0.10, 0.01)),
 }
 
@@ -208,6 +250,8 @@ def _apply_starfit(d):
 _SOL_CNO = {6: 8.39, 7: 7.78, 8: 8.66}      # Grevesse, Asplund & Sauval 2007 (synspec atomic.solar)
 if os.environ.get("AGF_STARFIT"):
     _apply_starfit(_env("AGF_STARFIT", ""))
+SUN_ABU_DEFAULT = "6:8.40,7:8.04,8:8.92"   # 1D-molecular solar C/N/O, fitted 2026-12-15 (fit19c/fit20c)
+
 ALL_STARS = STARS
 STARS = {k: ALL_STARS[k] for k in os.environ.get("AGF_STARS", "sun,arcturus,aldebaran,epseri").split(",") if k}
 PROXY_MIN = {k: v["proxy_min"] for k, v in ALL_STARS.items()}
@@ -260,6 +304,16 @@ def abundances(star, abu_offsets=None):
             ab[z-1] = sol[z-1] + v
         for z, v in s["cno"].items():
             ab[z-1] = v
+    else:
+        # Solar C/N/O default to the "1D-molecular" scale fitted from the solar CN/CO/OH pixels
+        # (2026-12-15: C 8.40 N 8.04 O 8.92; everything else is synspec's GAS07 mix).
+        # AGF_SUN_ABU="6:8.56,7:7.98" overrides with absolute log eps; AGF_SUN_ABU=gas07 restores pure GAS07.
+        spec = os.environ.get("AGF_SUN_ABU", SUN_ABU_DEFAULT)
+        if spec.strip().lower() in ("gas07", "none"):
+            spec = ""
+        for t in spec.split(","):
+            if t:
+                z, v = t.split(":"); ab[int(z)-1] = float(v)
     if abu_offsets:
         for z, v in abu_offsets.items():
             ab[int(z)-1] += v

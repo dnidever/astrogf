@@ -81,7 +81,14 @@ def arcturus(d, dlnl=2.0e-6, trim=0.5, ntap=7, maxdiff=0.04):
     bad = (ncon >= 2) & (dev > maxdiff / 2)
     bad = _box(bad.astype(float), ntap) > 0
     ok = (W > 0.05) & ~bad & (F > 0.02) & (F < 1.15)
-    tell = np.where(TW > 0, T / np.maximum(TW, 1), 0.0)
+    # the atlas's deleted stretches (water bands, H-band gaps) end in near-zero pixels that pass the cuts above:
+    # drop 4 pixels next to every no-data gap (F filled with 1.0) and usable runs shorter than 10 pixels
+    ok &= ~(_box((W <= 0).astype(float), 9) > 0)       # +-4 pixels (odd width keeps the length)
+    d = np.diff(np.r_[0, ok.astype(int), 0]); st, en = np.where(d == 1)[0], np.where(d == -1)[0]
+    for a, b in zip(st, en):
+        if b - a < 10:
+            ok[a:b] = False
+    tell =np.where(TW > 0, T / np.maximum(TW, 1), 0.0)
     print("arcturus: {} grid points, usable {:.1%}, {:.1%} with both seasons, {:.2%} masked for summer/winter "
           "disagreement > {}".format(len(grid), ok.mean(), (ncon >= 2).mean(), bad.mean(), maxdiff))
     return grid, F, ok, tell
@@ -131,6 +138,17 @@ def main():
     w, f, ok, t = arcturus(sys.argv[2]) if star == "arcturus" else sun(sys.argv[2:])
     o = np.argsort(w, kind="stable")
     w, f, ok, t = w[o], f[o], ok[o], t[o]
+    if star == "sun":
+        # merged photatl + niratl: next to NSO missing values (flux <= 0) the edge pixels ramp from ~0, and where the
+        # two atlases overlap and disagree the sorted merge zig-zags point by point. Drop +-4 pixels around missing
+        # values, +-2 pixels around spikes (|flux - 5-point median| > 0.05) and usable runs shorter than 10 pixels.
+        from scipy.ndimage import median_filter, binary_dilation
+        ok &= ~binary_dilation(f <= 0, np.ones(9, bool))
+        ok &= ~binary_dilation(np.abs(f - median_filter(f, 5, mode="nearest")) > 0.05, np.ones(5, bool))
+        d = np.diff(np.r_[0, ok.astype(int), 0]); st, en = np.where(d == 1)[0], np.where(d == -1)[0]
+        for a, b in zip(st, en):
+            if b - a < 10:
+                ok[a:b] = False
     os.makedirs(OUT, exist_ok=True)
     np.savez_compressed(os.path.join(OUT, star + ".npz"), wave=w, flux=f.astype(np.float32), ok=ok,
                         tell=t.astype(np.float32))
