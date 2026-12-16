@@ -1,35 +1,46 @@
-"""Reduce Kitt Peak Mayall 4 m FTS archive spectra (SpArc, *_NormRes.fits) of one star to obs/STAR.npz.
+"""Reduce Kitt Peak Mayall FTS archive spectra (SpArc, ``*_NormRes.fits``) of one star to ``obs/STAR.npz``.
 
-usage: python -I -m astrogf.fts_reduce STAR OBJECT TEMPLATE FITS_DIR [options]
-  STAR      output name (obs/STAR.npz) and log (obs/STAR_reduce.txt)
-  OBJECT    the FITS OBJECT keyword to select (e.g. "alf Tau", "eps Eri")
-  TEMPLATE  an existing obs star in its rest frame for the velocity cross-correlation (arcturus, sun)
-  FITS_DIR  directory with the SpArc FITS files (untrusted download: run with python -I)
-options: --fwhm KMS (common instrumental FWHM, default 6.0), --min-snr (per-pixel S/N from the scan difference,
-  default 20), --max-sampling CM-1 (default 0.2: coarser spectra are skipped), --tmin (telluric transmission
-  threshold for the first continuum, default 0.97), --tcut (corrected-pixel transmission, default 0.90), --wmin/--wmax A (default 9000 / 18170: the telluric model ends at 18177 A)
+Usage
+-----
+::
 
+    python -I -m astrogf.fts_reduce STAR OBJECT TEMPLATE FITS_DIR [options]
+
+- ``STAR``: output name (``obs/STAR.npz``) and log (``obs/STAR_reduce.txt``).
+- ``OBJECT``: the FITS ``OBJECT`` keyword to select (e.g. ``"alf Tau"``, ``"eps Eri"``).
+- ``TEMPLATE``: an existing obs star in its rest frame for the velocity cross-correlation (``arcturus``, ``sun``).
+- ``FITS_DIR``: directory with the SpArc FITS files (untrusted download: run with ``python -I``).
+
+Options: ``--fwhm`` (common instrumental FWHM, km/s, default 6.0), ``--min-snr`` (per-pixel S/N from the scan
+difference, default 20), ``--max-sampling`` (cm-1, default 0.2: coarser spectra are skipped), ``--tmin``
+(telluric transmission threshold for the first continuum, default 0.97), ``--tcut`` (corrected-pixel
+transmission, default 0.90), ``--wmin`` / ``--wmax`` (Angstrom, default 9000 / 18170: the telluric model ends at
+18177), ``--cont-bin`` (first-continuum bin, default 3 Angstrom), ``--min-cc`` (minimum CCF peak, default 0.5).
+Needs ``obs/sun.npz`` (its telluric transmission).
+
+Notes
+-----
 Per spectrum:
-  1. forward and reverse scans averaged; white noise (per point, absolute) from their difference (MAD / sqrt 2);
-     S/N is the 90th-percentile flux over that noise. Spectra with one scan get the median noise of the others.
-  2. Gaussian apodization (FWHM 2 points, as the archive paper recommends some apodization of these unapodized
-     data), vacuum wavenumber -> air wavelength (Morton 2000).
-  3. tellurics: Kitt Peak transmission from the NSO solar atlas (obs/sun.npz "tell", observer frame), smoothed to
-     the common FWHM and raised to a power fitted per spectrum (airmass, humidity), is divided out; pixels where
-     the corrected transmission is below --tcut (0.90) are masked. (--tmin only selects the pixels of the first
-     continuum and velocity.)
-  4. continuum: first 90th percentile of the usable flux in 3 A bins (--cont-bin); then, iterated with the co-add, a smooth
-     (5 A bins) ratio of each spectrum to the co-add, so all spectra share one continuum; filter edges (continuum
-     below 30% of its maximum) masked.
-  5. velocity: cross-correlation of 1 - flux with the template (rest frame) on usable pixels; parabolic peak.
-     Spectra whose CCF peak is below --min-cc (default 0.5) are rejected (no reliable velocity).
-  6. broadened to the common instrumental FWHM (Gaussian, quadrature; the spectrum's own resolution is taken as two
-     points), shifted to the rest frame and resampled to a common grid (uniform in ln lambda, 2.5e-6).
-  7. four iterations of: co-add, telluric power, continuum, 5-sigma clipping against the co-add.
-Co-add: weighted mean with weights (continuum x transmission / noise)^2 on usable pixels, tapered to zero over
+
+1. Forward and reverse scans averaged; white noise (per point) from their difference (MAD / sqrt 2); S/N is the
+   90th-percentile flux over that noise. Spectra with one scan get the median noise of the others.
+2. Gaussian apodization (FWHM 2 points), vacuum wavenumber to air wavelength (Morton 2000).
+3. Tellurics: the Kitt Peak transmission from the NSO solar atlas, smoothed to the common FWHM and raised to a
+   power fitted per spectrum (airmass, humidity), is divided out; pixels where the corrected transmission is
+   below ``--tcut`` are masked.
+4. Continuum: first the 90th percentile of the usable flux in bins; then, iterated with the co-add, a smooth
+   (5 Angstrom bins) ratio of each spectrum to the co-add, so all spectra share one continuum; filter edges
+   masked.
+5. Velocity: cross-correlation of 1 - flux with the template on usable pixels; parabolic peak. Spectra whose
+   CCF peak is below ``--min-cc`` are rejected.
+6. Broadened to the common instrumental FWHM, shifted to the rest frame and resampled to a common grid
+   (uniform in ln lambda, 2.5e-6).
+7. Four iterations of: co-add, telluric power, continuum, 5-sigma clipping against the co-add.
+
+Co-add: weighted mean with weights (continuum x transmission / noise)**2 on usable pixels, tapered to zero over
 ~2 FWHM towards each spectrum's mask edges; final normalization by a smooth upper envelope (95th percentile in
-4 A bins). Output keys as the other obs files
-(wave, flux, ok, tell) plus sigma (per-pixel noise of the co-add, normalized flux) and nspec.
+4 Angstrom bins). Output keys as the other obs files (``wave``, ``flux``, ``ok``, ``tell``) plus ``sigma``
+(per-pixel noise of the normalized co-add) and ``nspec``.
 """
 import sys, os, glob, argparse
 import numpy as np
@@ -41,24 +52,73 @@ DLNL = 2.5e-6
 
 
 def vac2air(w):
+    """Vacuum to air wavelengths (IAU, Morton 2000).
+
+    Parameters
+    ----------
+    w : numpy.ndarray
+        Vacuum wavelengths (Angstrom).
+
+    Returns
+    -------
+    numpy.ndarray
+        Air wavelengths (Angstrom).
+    """
     s2 = (1e4 / w) ** 2
     n = 1 + 0.0000834254 + 0.02406147 / (130 - s2) + 0.00015998 / (38.9 - s2)
     return w / n
 
 
 def gauss_kernel(sigma_pts):
+    """Normalized Gaussian kernel.
+
+    Parameters
+    ----------
+    sigma_pts : float
+        Sigma in pixels.
+
+    Returns
+    -------
+    numpy.ndarray
+    """
     x = np.arange(-int(5 * sigma_pts) - 1, int(5 * sigma_pts) + 2)
     k = np.exp(-0.5 * (x / sigma_pts) ** 2)
     return k / k.sum()
 
 
 def conv(y, k):
+    """Convolve with edge padding (constant end values).
+
+    Parameters
+    ----------
+    y : numpy.ndarray
+        Spectrum.
+    k : numpy.ndarray
+        Kernel (odd length).
+
+    Returns
+    -------
+    numpy.ndarray
+        Same length as `y`.
+    """
     n = len(k) // 2
     yp = np.concatenate([np.full(n, y[0]), y, np.full(n, y[-1])])
     return np.convolve(yp, k, "valid")
 
 
 def read(fn):
+    """Read one SpArc ``*_NormRes.fits`` spectrum.
+
+    Parameters
+    ----------
+    fn : str
+
+    Returns
+    -------
+    dict
+        ``obj``, ``date``, wavenumbers ``sig`` (cm-1, vacuum), sampling ``dsig``, the scans, ``airmass``,
+        ``coadds`` and ``file``.
+    """
     from astropy.io import fits
     import warnings
     warnings.filterwarnings("ignore")
@@ -75,6 +135,22 @@ def read(fn):
 
 
 def continuum(w, f, ok, binw=3.0):
+    """First continuum: 90th percentile of the usable flux in bins, interpolated.
+
+    Parameters
+    ----------
+    w, f : numpy.ndarray
+        Wavelength and flux.
+    ok : numpy.ndarray
+        Usable pixels.
+    binw : float, optional
+        Bin width (Angstrom); a bin needs >= 20 usable points.
+
+    Returns
+    -------
+    numpy.ndarray or None
+        Continuum, or None with fewer than 3 bins.
+    """
     edges = np.arange(w[0], w[-1] + binw, binw)
     cx, cy = [], []
     for a, b in zip(edges[:-1], edges[1:]):
@@ -87,6 +163,24 @@ def continuum(w, f, ok, binw=3.0):
 
 
 def ccf(w, f, ok, tw, tf, vgrid):
+    """Velocity by cross-correlation with a rest-frame template.
+
+    Parameters
+    ----------
+    w, f, ok : numpy.ndarray
+        Spectrum (normalized) and usable mask.
+    tw, tf : numpy.ndarray
+        Template wavelength and flux.
+    vgrid : numpy.ndarray
+        Velocities (km/s).
+
+    Returns
+    -------
+    v : float
+        Velocity at the parabolic peak (km/s).
+    ccmax : float
+        Peak correlation.
+    """
     m = ok & (w > tw[0]) & (w < tw[-1])
     x = 1 - f[m]; x = x - x.mean()
     cc = []
@@ -105,6 +199,7 @@ def ccf(w, f, ok, tw, tf, vgrid):
 
 
 def main():
+    """Command-line entry point (``python -I -m astrogf.fts_reduce``); see the module docstring."""
     ap = argparse.ArgumentParser()
     ap.add_argument("star"); ap.add_argument("object"); ap.add_argument("template"); ap.add_argument("fitsdir")
     ap.add_argument("--fwhm", type=float, default=6.0)

@@ -1,17 +1,22 @@
-"""Fit a star's atmospheric parameters (Teff, log g, [M/H], vmicro) with the line list and relative abundances fixed.
+"""Grid search of a star's atmospheric parameters (Teff, log g, [M/H], vmicro, C/N/O) with the line list fixed.
 
-usage: python -m astrogf.starfit STAR ITER NCPU [--chunks I0:I1] [--teff=3700,3800,...] [--logg=...] [--mh=...]
-                             [--vmicro=...] [--dc=...] [--dn=...] [--do=...] [--every N] [--out NPZ]
-For every grid point (MARCS model at Teff / log g / z = [M/H], alpha 0, the star's geometry), synthesizes the
-chunks with the line list of state ITER (gf / damping offsets as fitted) and the star's abundances with:
-  all elements scaled by [M/H] (atmosphere and abundances together), the star's CNO (log eps) from STARS plus the grid
-  offsets dC / dN / dO (dex; default 0), [X/H] from STARS,
-  and NO fitted abundance offsets.
-Each chunk is broadened (STARS fwhm), fitted for velocity and a linear continuum only, and compared with the atlas.
-chi2 is summed over chunks with (a) all pixels and (b) pixels where the reference model (the grid point nearest the
-star's configured Teff / log g / [M/H]) fits within 0.10, the same pixels for every model.
-Prints the chi2 table and a quadratic-surface minimum; writes OUT (default ROOT/diag/starfit_STAR.npz).
-Scratch only: nothing in runs/ or state/ is written.
+Usage
+-----
+::
+
+    python -m astrogf.starfit STAR ITER NCPU [--chunks I0:I1] [--teff=3700,3800,...] [--logg=...] [--mh=...]
+                              [--vmicro=...] [--dc=...] [--dn=...] [--do=...] [--every N] [--out NPZ]
+
+Notes
+-----
+Superseded for step 1 by :mod:`astrogf.stepfit`; kept as a chi2-surface check. For every grid point (MARCS model
+at Teff / log g / z = [M/H], alpha 0, the star's geometry) the chunks are synthesized with the line list of state
+ITER and the star's abundances: all elements scaled by [M/H], the star's C/N/O from ``STARS`` plus the grid
+offsets dC / dN / dO (dex), [X/H] from ``STARS``, and no fitted abundance offsets. Each chunk is broadened,
+fitted for velocity and a linear continuum only, and compared with the atlas. chi2 is summed over chunks with
+(a) all pixels and (b) pixels where the reference model (the grid point nearest the configured parameters) fits
+within 0.10, the same pixels for every model. Prints the chi2 table and a quadratic-surface minimum; writes
+``OUT`` (default ``ROOT/diag/starfit_STAR.npz``). Nothing in ``runs/`` or ``state/`` is written.
 """
 import os, sys, shutil, tempfile, argparse, itertools
 from multiprocessing import Pool
@@ -31,6 +36,24 @@ BASE = {k: dict(v) for k, v in C.ALL_STARS.items()}             # pristine copie
 
 
 def model_star(star, t, g, z, vt, dc=0.0, dn=0.0, do=0.0):
+    """A star's ``STARS`` entry for one grid point.
+
+    Parameters
+    ----------
+    star : str
+        Star.
+    t, g, z : float
+        Teff, log g, [M/H] of the MARCS model (alpha 0, the star's geometry).
+    vt : float
+        Microturbulence (km/s).
+    dc, dn, do : float, optional
+        Offsets (dex) added to the star's C, N, O.
+
+    Returns
+    -------
+    dict
+        A copy of the pristine entry with one corner.
+    """
     s = dict(BASE[star])                                       # never the (patched) C.ALL_STARS entry: offsets would accumulate
     pp = os.path.basename(s["corners"][0][0]).startswith("p")
     cno = dict(s["cno"])
@@ -42,6 +65,19 @@ def model_star(star, t, g, z, vt, dc=0.0, dn=0.0, do=0.0):
 
 
 def task(job):
+    """Synthesize one chunk at one grid point and return its chi2 (pool worker).
+
+    Parameters
+    ----------
+    job : tuple
+        ``(grid_index, (t, g, z, vt, dc, dn, do), chunk)``.
+
+    Returns
+    -------
+    tuple
+        ``(grid_index, chunk, result)``: result is None (model missing), an error string, or the residual
+        (observed - model after the velocity and continuum fit) on the chunk's usable pixels.
+    """
     k, p, c = job
     star = G["star"]
     s = model_star(star, *p)
@@ -87,7 +123,21 @@ def task(job):
 
 
 def quadmin(P, chi):
-    """minimum of a full quadratic in the free (varying) dimensions, fitted to the lowest points"""
+    """Minimum of a full quadratic fitted to the lowest chi2 points.
+
+    Parameters
+    ----------
+    P : numpy.ndarray
+        Grid points (n x ndim).
+    chi : numpy.ndarray
+        chi2 per point.
+
+    Returns
+    -------
+    tuple or None
+        ``(best_point, is_minimum)``: `is_minimum` is True when the fitted Hessian is positive definite. None if
+        singular.
+    """
     free = [j for j in range(P.shape[1]) if len(np.unique(P[:, j])) > 1]
     X = P[:, free]
     sc = X.std(0); mu = X.mean(0)
@@ -111,6 +161,7 @@ def quadmin(P, chi):
 
 
 def main():
+    """Command-line entry point (``python -m astrogf.starfit``); see the module docstring."""
     ap = argparse.ArgumentParser()
     ap.add_argument("star"); ap.add_argument("iter", type=int); ap.add_argument("ncpu", type=int)
     ap.add_argument("--chunks", default=None)

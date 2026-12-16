@@ -1,14 +1,25 @@
-"""Step 2 (Tempest worker): synthesis for one iteration -> runs/iterNN/{star}_c{chunk}.npz
+"""Synthesis worker of one iteration: ``runs/iterNN/STAR_cCCCC.npz`` for every chunk and star.
 
-usage: python -m astrogf.run ITER NCPU [--base-only] [--chunks I0:I1] [--stars sun,arcturus,...]  (default: AGF_STARS)
+Usage
+-----
+::
 
+    python -m astrogf.run ITER NCPU [--base-only] [--chunks I0:I1] [--stars sun,arcturus,...]
+
+``--stars`` defaults to ``AGF_STARS``. Run on a cluster node (see ``agf_iter.sbatch``).
+
+Notes
+-----
 For each chunk and star:
-  - base spectrum at every model corner, with the current parameters (state/iterNN.npz);
-  - unless --base-only: finite-difference runs at the Jacobian corner. Each run perturbs a *set* of parameters
-    (gf by DGF or log gamma6 by DDMP) whose influence intervals don't overlap ("colouring"), so the response of
-    each one can be read off its own interval: number of runs per chunk ~ max overlap depth, not number of lines.
-Every synspec run uses a small sub-list (lines within SUBLIST_PAD of the chunk) written with the current offsets.
-Resumable: finished runs are kept in runs/iterNN/tmp/ and skipped.
+
+- the base spectrum at every model corner, with the current parameters (``state/iterNN.npz``);
+- unless ``--base-only``: finite-difference runs at the Jacobian corner. Each run perturbs a *set* of parameters
+  (gf by ``DGF`` or log gamma6 by ``DDMP``) whose influence intervals do not overlap ("colouring"), so each
+  parameter's response can be read off its own interval: the number of runs per chunk is about the maximum
+  overlap depth, not the number of lines.
+
+Every synspec run uses a small sub-list (lines within ``SUBLIST_PAD`` of the chunk) written with the current
+offsets. Resumable: finished runs are kept in ``runs/iterNN/tmp/`` and skipped.
 """
 import os, sys, time, shutil, tempfile, argparse
 import numpy as np
@@ -21,7 +32,22 @@ G = {}       # shared (fork) data: full list, setup, current per-line offsets
 
 
 def colour(ids, ilo, ihi, gap):
-    """greedy interval colouring: list of lists of ids such that intervals within one list are >= gap apart"""
+    """Greedy interval colouring of parameters.
+
+    Parameters
+    ----------
+    ids : numpy.ndarray
+        Parameter ids to group.
+    ilo, ihi : numpy.ndarray
+        Influence interval (Angstrom) of every parameter, indexed by id.
+    gap : float
+        Minimum distance (Angstrom) between intervals in one group (``config.COLOR_GAP``).
+
+    Returns
+    -------
+    list of list
+        Groups of ids whose influence intervals do not overlap: each group is perturbed in one synspec run.
+    """
     order = np.argsort(ilo[ids])
     groups, ends = [], []
     for k in order:
@@ -36,6 +62,22 @@ def colour(ids, ilo, ihi, gap):
 
 
 def load(it):
+    """Read the state of an iteration and the setup files.
+
+    Parameters
+    ----------
+    it : int
+        Iteration number.
+
+    Returns
+    -------
+    st : dict
+        ``state/iterNN.npz``.
+    fam : dict
+        ``setup/families.npz`` (see :func:`astrogf.config.load_families`).
+    ch : dict
+        ``setup/chunks.npz``.
+    """
     st = dict(np.load(C.STATEDIR + "iter{:02d}.npz".format(it)))
     fam = C.load_families()
     ch = dict(np.load(C.SETUPDIR + "chunks.npz"))
@@ -43,10 +85,39 @@ def load(it):
 
 
 def fam_members(fam, k):
+    """Line indices (into the starting list) of family `k`.
+
+    Parameters
+    ----------
+    fam : dict
+        Families (``flat`` and ``off`` arrays).
+    k : int
+        Family index.
+
+    Returns
+    -------
+    numpy.ndarray
+    """
     return fam["flat"][fam["off"][k]:fam["off"][k+1]]
 
 
 def line_offsets(a, st, fam):
+    """Per-line log gf and log gamma6 offsets of a state.
+
+    Parameters
+    ----------
+    a : numpy.ndarray
+        Starting list (``config.ATOMLIST``).
+    st : dict
+        State.
+    fam : dict
+        Families.
+
+    Returns
+    -------
+    dgf, ddm : numpy.ndarray
+        Offsets (dex) for every line of `a`. Damping offsets are zero where the list has gamma_vdW = 0.
+    """
     dgf = np.zeros(len(a)); ddm = np.zeros(len(a))
     for f, t, v in zip(st["p_fam"], st["p_type"], st["p_val"]):
         if v != 0.0:
@@ -56,7 +127,25 @@ def line_offsets(a, st, fam):
 
 
 def star_params(st, fam, c, star):
-    """active parameter ids of chunk c that a star can constrain (visible + covered)"""
+    """Active parameters of a chunk that a star can constrain.
+
+    Parameters
+    ----------
+    st : dict
+        State.
+    fam : dict
+        Families.
+    c : int
+        Chunk index.
+    star : str
+        Star name.
+
+    Returns
+    -------
+    numpy.ndarray
+        Parameter ids of chunk `c` whose family has atlas coverage >= 0.3 in the star and a strength proxy above
+        ``PROXY_MIN[star] - 0.5``.
+    """
     pk, ck = "p_" + star, "c_" + star
     if pk not in fam:
         return np.zeros(0, int)                            # star not in this setup
@@ -66,6 +155,21 @@ def star_params(st, fam, c, star):
 
 
 def task(job):
+    """Run one synspec job (worker of the multiprocessing pool).
+
+    Parameters
+    ----------
+    job : tuple
+        ``(iter, chunk, star, run_index, corner, pids, kind, delta)``. `pids` are perturbed by `delta` in log gf
+        (`kind` 0) or log gamma6 (`kind` 1); an empty `pids` is a base run.
+
+    Returns
+    -------
+    job : tuple
+        The input job.
+    ok : True or str
+        True on success (or when the output already exists), else the error's repr.
+    """
     it, c, star, r, corner, pids, kind, delta = job
     out = G["tmp"] + "{}_c{:04d}_r{:03d}.npz".format(star, c, r)
     if os.path.exists(out):
@@ -98,6 +202,7 @@ def task(job):
 
 
 def main():
+    """Command-line entry point (``python -m astrogf.run``); see the module docstring."""
     ap = argparse.ArgumentParser()
     ap.add_argument("iter", type=int)
     ap.add_argument("ncpu", type=int)

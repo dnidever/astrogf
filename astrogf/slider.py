@@ -1,18 +1,29 @@
-"""Interactive "what if" page: move the gf / damping of any fitted line (or a star's abundance) and see all stars'
-spectra change, from the fit's own Jacobian (no new synthesis).
+"""Interactive "what if" page: move the gf / damping of any fitted line, or a star's abundance, and see all stars change.
 
-usage: python -m astrogf.slider ITER [--out DIR] [--chunks I0:I1]
-  ITER   iteration whose synthesis (runs/iterNN) and Jacobian (this iteration's, or the cached one it reuses) are used
-  --inline  embed every chunk's data in index.html (single file, no server needed)
-  --out  report directory (default diag/slider_iterNN); open DIR/index.html (needs a web server or the artifact host,
-         since it fetches data/cNNNN.json; e.g. python -m http.server in DIR)
-Model of each star's pixels (the solver's own pieces, agf_solve.star_block: corner interpolation, broadening,
-velocity, linear continuum):
-  linear           M = cont * (m + sum_p d_p J_p)
-  curve of growth  M = cont * exp(-A),  A = -ln m + sum_p g_p (-J_p / m)  with g = (10^d - 1)/ln 10 for gf and
-                   abundances (opacity scales with gf), g = d for damping
-J_p is the response per dex from the +DGF (0.2 dex) finite difference; both forms agree for small d. Check large
-changes with astrogf.try (exact synspec), using the JSON the page's "Copy changes" button gives.
+The page uses the fit's own Jacobian (no new synthesis).
+
+Usage
+-----
+::
+
+    python -m astrogf.slider ITER [--out DIR] [--chunks I0:I1] [--inline] [--title T]
+
+- ``ITER``: iteration whose synthesis (``runs/iterNN``) and Jacobian (this iteration's, or the cached one it
+  reuses) are used.
+- ``--inline``: embed every chunk's data in ``index.html`` (single file, no server needed).
+- ``--out``: report directory (default ``diag/slider_iterNN``). Without ``--inline`` the page fetches
+  ``data/cNNNN.json``, so serve the directory (e.g. ``python -m http.server``).
+
+Notes
+-----
+Model of each star's pixels (the solver's own pieces, :func:`astrogf.solve.star_block`):
+
+- linear: M = cont (m + sum_p d_p J_p);
+- curve of growth: M = cont exp(-A), A = -ln m + sum_p g_p (-J_p / m), with g = (10**d - 1) / ln 10 for gf and
+  abundances (opacity scales with gf) and g = d for damping.
+
+J_p is the response per dex from the +``DGF`` finite difference; both forms agree for small d. Check large
+changes with :mod:`astrogf.try` (exact synspec), using the JSON of the page's "Copy changes" button.
 """
 import os, sys, json, glob, base64, argparse
 import numpy as np
@@ -235,10 +246,12 @@ load(h && META.chunks.some(c => c.c === +h[1]) ? +h[1] : META.chunks[0].c);
 
 
 def b64(a, dt):
+    """Base64 of an array cast to dtype `dt` (embedded in the page's JSON)."""
     return base64.b64encode(np.ascontiguousarray(a, dtype=dt).tobytes()).decode()
 
 
 def main():
+    """Command-line entry point (``python -m astrogf.slider``); see the module docstring."""
     ap = argparse.ArgumentParser()
     ap.add_argument("iter", type=int)
     ap.add_argument("--out", default=None)

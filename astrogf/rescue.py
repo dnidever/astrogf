@@ -1,24 +1,29 @@
 """Find absorption the current model cannot explain and the (far too weak) lines that could explain it.
 
-usage: python -m astrogf.rescue NAME OUT.txt [--max-boost 2.5]
-  NAME: a list synthesized by astrogf.listcmp run (e.g. "final"); its models (velocity + continuum fit per chunk)
-        are compared with the atlases.
+Usage
+-----
+::
 
+    python -m astrogf.rescue NAME OUT.txt [--iter N] [--max-boost 2.5] [--allow-uncovered]
+
+``NAME`` is a list synthesized by ``astrogf.listcmp run`` (e.g. ``final``); its models are compared with the
+atlases. The output feeds ``astrogf.setup --rescue``.
+
+Notes
+-----
 Why: a line whose starting log gf is too low by 1-2 dex barely responds to a 0.2 dex perturbation, so the first
 Jacobian iteration judges it unconstrained and freezes it (or it never passes the candidate threshold), and the
 residual mask then hides the missing absorption. This step looks for that absorption directly.
 
-Per star and chunk: residual r = atlas - model on usable pixels, smoothed over ~0.05 A. Each local minimum
-below -THR (Sun 0.015, Arcturus 0.03) is a deficit feature. Lines of the starting list within +-TOL of it (in the
-star's rest frame) that are not already active parameters of the fit are candidates if they could reach the
-detection level with at most MAX_BOOST dex more gf (proxy + boost > PROXY_MIN). The candidate with the largest
-proxy wins (a feature already next to an active parameter is left to the fit). Its starting boost comes from a
-linear curve of growth: depth ~ DMIN * 10**(proxy - PROXY_MIN), DMIN being the depth at the candidate threshold
-(Sun 0.003, Arcturus 0.01); boost = log10((D + d) / d), and a line that would need more than MAX_BOOST is
-not taken. Lines found in both stars get the mean boost. A line found in one star only is dropped if, at that
-boost, it would exceed the detection level in the other star, or if the other star has no usable pixels there
-(nothing could confirm it; such features are often telluric residuals in one atlas).
-The output feeds astrogf.setup --rescue.
+Per star and chunk: residual r = atlas - model on usable pixels, smoothed over ~0.05 Angstrom. Each local
+minimum below -THR is a deficit feature. Lines of the starting list within +-TOL of it (in the star's rest
+frame) that are not already active parameters are candidates if they could reach the detection level with at
+most ``MAX_BOOST`` dex more gf. The candidate with the largest proxy wins (a feature already next to an active
+parameter is left to the fit). Its starting boost comes from a linear curve of growth,
+depth ~ DMIN 10**(proxy - PROXY_MIN), DMIN being the depth at the candidate threshold: boost = log10((D + d) / d);
+a line that would need more than ``MAX_BOOST`` is not taken. Lines found in several stars get the mean boost. A
+line found in one star only is dropped if, at that boost, it would exceed the detection level in another star, or
+if no other star has usable pixels there (such features are often telluric residuals in one atlas).
 """
 import sys, argparse
 import numpy as np
@@ -34,6 +39,7 @@ DMIN = {s: v["feat"][2] for s, v in C.ALL_STARS.items()}
 
 
 def main():
+    """Command-line entry point (``python -m astrogf.rescue``); see the module docstring."""
     ap = argparse.ArgumentParser()
     ap.add_argument("name")
     ap.add_argument("out")

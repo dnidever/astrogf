@@ -1,22 +1,33 @@
 """Catalogue the atlas features a list's model gets wrong: missing absorption and spurious absorption.
 
-usage: python -m astrogf.missing NAME OUT.txt [--iter N] [--max-boost 2.5]
-  NAME: a list synthesized by astrogf.listcmp run (e.g. "fit2"); the models (velocity + continuum fit per chunk,
-  agf_listcmp.chunk_models) are compared with the atlases. --iter: state whose active parameters count as "fitted"
-  (its setup must be the one in AGF_ROOT).
+Usage
+-----
+::
 
-Per star and chunk, the residual r = atlas - model on usable pixels (no telluric, no deep cores) is smoothed over
-~0.05 A. Local extrema beyond THR (Sun 0.015, Arcturus 0.03) are features, at rest wavelength lambda / (1 + v/c):
-  missing   r < -THR, and no line of the starting list within TOL could reach the feature's depth with
-            <= MAX_BOOST dex more gf (proxy + MAX_BOOST <= PROXY_MIN + log10(depth / DMIN)), and no fitted line is
-            within TOL. Most likely a line absent from the list (or one with a wrong wavelength).
-  poor      r < -THR next to a fitted parameter (gf / damping already free): wrong wavelength, blend, bound, NLTE...
-  weak      r < -THR, unfitted lines within TOL could make it (astrogf.rescue candidates)
-  spurious  r > +THR where the model itself absorbs (model < 1 - THR): absorption the atlas does not show
-Features of the two stars are merged when their rest wavelengths agree within 0.04 A. Output columns:
-  wave  type  depth_sun  depth_arc  (negative = model too deep for spurious)  nearest list lines (species gf Elow)
-The ratio of the Arcturus and Sun depths is a hint of the carrier: much deeper in Arcturus -> low excitation /
-neutral of a low-ionisation element / molecule; comparable -> high-excitation neutral; deeper in the Sun -> ion.
+    python -m astrogf.missing NAME OUT.txt [--iter N] [--max-boost 2.5]
+
+``NAME`` is a list synthesized by ``astrogf.listcmp run`` (e.g. ``fit2``); its models (velocity + continuum fit
+per chunk, :func:`astrogf.listcmp.chunk_models`) are compared with the atlases. ``--iter``: state whose active
+parameters count as "fitted" (its setup must be the one in ``AGF_ROOT``).
+
+Notes
+-----
+Per star and chunk, the residual r = atlas - model on usable pixels (no tellurics, no deep cores) is smoothed
+over ~0.05 Angstrom. Local extrema beyond ``THR`` (star ``feat``: Sun 0.015, giants 0.03) are features, at rest
+wavelength lambda / (1 + v/c):
+
+- ``missing``: r < -THR, no line of the starting list within ``TOL`` could reach the feature's depth with at
+  most ``MAX_BOOST`` dex more gf, and no fitted line is within ``TOL``. Most likely a line absent from the list
+  (or one with a wrong wavelength).
+- ``poor``: r < -THR next to a fitted parameter: wrong wavelength, blend, bound, NLTE, ...
+- ``weak``: r < -THR, and unfitted lines within ``TOL`` could make it (:mod:`astrogf.rescue` candidates).
+- ``spurious``: r > +THR where the model itself absorbs: absorption the atlas does not show.
+
+Features are merged across stars when their rest wavelengths agree within 0.04 Angstrom. Output columns: wave,
+type, depth per star (negative = model too deep, for spurious), nearest list lines (species, gf, E_low). The
+ratio of the giant and solar depths hints at the carrier: much deeper in the giants means low excitation, a
+neutral of a low-ionisation element or a molecule; comparable means a high-excitation neutral; deeper in the Sun
+means an ion.
 """
 import argparse
 import numpy as np
@@ -33,6 +44,24 @@ DMIN = {s: v["feat"][2] for s, v in C.ALL_STARS.items()}
 
 
 def extrema(ow, res, thr):
+    """Local extrema of a smoothed residual.
+
+    Parameters
+    ----------
+    ow : numpy.ndarray
+        Wavelengths.
+    res : numpy.ndarray
+        Residual (NaN where unusable).
+    thr : float
+        Threshold.
+
+    Returns
+    -------
+    rs : numpy.ndarray
+        Residual smoothed over ~0.05 Angstrom (NaN where < 70 % of the box is usable).
+    lo, hi : numpy.ndarray
+        Indices of minima below -thr and maxima above +thr.
+    """
     dl = np.median(np.diff(ow))
     n = max(1, int(round(0.05 / dl)))
     ker = np.ones(n) / n
@@ -46,6 +75,7 @@ def extrema(ow, res, thr):
 
 
 def main():
+    """Command-line entry point (``python -m astrogf.missing``); see the module docstring."""
     ap = argparse.ArgumentParser()
     ap.add_argument("name"); ap.add_argument("out")
     ap.add_argument("--iter", type=int, default=None)

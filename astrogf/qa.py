@@ -1,14 +1,23 @@
-"""QA report of one iteration: a plot per chunk (every star: atlas, model, residual, masked pixels, parameters) and
-an HTML viewer (chunk table, prev/next, per-chunk parameter and line tables, CSV of every fitted line).
+"""QA report of one iteration: one plot per chunk and an HTML viewer.
 
-usage: python -m astrogf.qa ITER [--out DIR] [--ncpu N] [--chunks I0:I1] [--ref ITER0] [--no-dump]
-  ITER      iteration whose synthesis (runs/iterNN) is shown: the model is the state at ITER (before its step);
-            the dashed line is the linearised model after the step
-  --ref     also overlay the model of iteration ITER0 (e.g. 0: the starting list), grey
-  --out     report directory (default diag/qa_iterNN); open DIR/index.html
-  --no-dump reuse existing diag/iterNN_dump_c*.npz (otherwise astrogf.solve ITER --dry --dump makes them)
-Run where the fit lives (needs runs/, state/, setup/, obs/ and the starting list AGF_ATOMLIST). The report is
-self-contained (index.html + png/ + lines.csv): copy the directory anywhere to look at it.
+Every star is shown (atlas, model, residual, masked pixels, parameters), with a chunk table, prev/next
+navigation, per-chunk parameter and line tables, and a CSV of every fitted line.
+
+Usage
+-----
+::
+
+    python -m astrogf.qa ITER [--out DIR] [--ncpu N] [--chunks I0:I1] [--ref ITER0] [--no-dump] [--title T]
+
+- ``ITER``: iteration whose synthesis (``runs/iterNN``) is shown: the model is the state at ITER (before its
+  step); the dashed line is the linearized model after the step.
+- ``--ref``: also overlay the model of iteration ITER0 (e.g. 0: the starting list), grey.
+- ``--out``: report directory (default ``diag/qa_iterNN``); open ``DIR/index.html``.
+- ``--no-dump``: reuse existing ``diag/iterNN_dump_c*.npz`` (otherwise ``astrogf.solve ITER --dry --dump``
+  makes them).
+
+Run where the fit lives (needs ``runs/``, ``state/``, ``setup/``, ``obs/`` and the starting list). The report is
+self-contained (``index.html`` + ``png/`` + ``lines.csv``).
 """
 import os, sys, json, glob, argparse, subprocess, time
 import numpy as np
@@ -27,15 +36,30 @@ SLAB = {"sun": "Sun (disk centre)", "arcturus": "Arcturus", "aldebaran": "Aldeba
 
 
 def species(code):
+    """Species name (e.g. ``"Fe II"``) of a code."""
     z = int(np.floor(code + 1e-6)); ion = int(round((code - z) * 100))
     return "{} {}".format(SYM.get(z, str(z)), ROMAN[ion] if ion < len(ROMAN) else str(ion + 1))
 
 
 def dumpfile(it, c):
+    """Path of the solve dump of iteration `it`, chunk `c` (``diag/iterNN_dump_cCCCC.npz``)."""
     return C.ROOT + "diag/iter{:02d}_dump_c{:04d}.npz".format(it, c)
 
 
 def plot_chunk(job):
+    """Plot one chunk (all stars) to PNG (pool worker).
+
+    Parameters
+    ----------
+    job : tuple
+        ``(iter, chunk, ref_iter_or_None, out_dir)``.
+
+    Returns
+    -------
+    dict
+        Summary of the chunk for the HTML table: range, parameter counts and per-star rms before and after the
+        step, chi2 per pixel, masked pixels and velocity.
+    """
     it, c, ref, out = job
     import matplotlib
     matplotlib.use("Agg")
@@ -115,7 +139,26 @@ def plot_chunk(job):
 
 
 def line_tables(it, chunks, st, fam, steps):
-    """per chunk: every line of the chunk's candidate families, with starting and current gf / damping"""
+    """Per chunk: every line of the chunk's candidate families, with starting and current gf / damping.
+
+    Parameters
+    ----------
+    it : int
+    chunks : list of int
+    st : dict
+        State.
+    fam : dict
+        Families.
+    steps : dict
+        ``{pid: step}``.
+
+    Returns
+    -------
+    out : dict
+        Table rows per chunk (for the HTML page).
+    rows_csv : list
+        Rows of ``lines.csv``.
+    """
     a = L.read(C.ATOMLIST)
     gfv, dmv, gfp, dmp = {}, {}, {}, {}
     for p, (f, t, v, act) in enumerate(zip(st["p_fam"], st["p_type"], st["p_val"], st["p_active"])):
@@ -293,6 +336,7 @@ show(start >= 0 ? start : order[0]);
 
 
 def main():
+    """Command-line entry point (``python -m astrogf.qa``); see the module docstring."""
     ap = argparse.ArgumentParser()
     ap.add_argument("iter", type=int)
     ap.add_argument("--out", default=None)

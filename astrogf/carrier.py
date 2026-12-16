@@ -1,26 +1,34 @@
-"""Carrier test for unidentified absorption features: which species / lower-level energy reproduces a feature in
-every star with ONE log gf?
+"""Carrier test for unidentified absorption features: which species and lower-level energy reproduce a feature in every star with one log gf?
 
-usage: python -m astrogf.carrier ITER NCPU FEATFILE OUTDIR [--stars sun,arcturus,aldebaran,epseri] [--only N,N] [--line]
+Usage
+-----
+::
 
---line: wavelength check of KNOWN lines instead: FEATFILE gives "label wave code" of a list line; its family is
-removed from the baseline and the line itself (its own species, energies, damping, list + fitted gf) is the only
-hypothesis; fitted: log gf (+-1.5 dex) and a wavelength shift (+-0.5 A) common to all stars. The chunk velocity is
-the median of the two neighbouring chunks on each side (a line with a wrong wavelength drags its own chunk's).
+    python -m astrogf.carrier ITER NCPU FEATFILE OUTDIR [--stars sun,arcturus,aldebaran,epseri] [--only N,N] [--line]
 
-FEATFILE: one feature per line, "label wave_A(air,rest) [remove_code]". remove_code (e.g. 26.00) removes the family of
-the nearest list line of that species within 0.05 A first (controls: known lines the test must recover blind).
+``FEATFILE``: one feature per line, ``label wave_A(air,rest) [remove_code]``. ``remove_code`` (e.g. 26.00)
+first removes the family of the nearest list line of that species within 0.05 Angstrom (controls: known lines the
+test must recover blind).
 
-For each feature and star (atmosphere, abundances, broadening as in the line-list fit: AGF_STARFIT, state ITER of
-AGF_ROOT; every corner of the bilinear model):
-  baseline   synthesis of a 3 A window with the current line list (feature absent)
-  hypotheses a test line at the feature's wavelength, species x lower-level energy chi (0.5 eV grid, chi + 0.8 eV below
-             the ionisation potential), at three log gf around the weak-line estimate (setup.proxy, calibrated on
-             the DR17 Fe I lines), synthesized ALONE (no other lines or molecules); its transmission multiplies the
-             baseline (blend approximation), log transmission interpolated quadratically in log gf
-Fit per hypothesis: one log gf and one wavelength shift (+-0.04 A) common to all stars, linear continuum per star,
-pixels within 0.6 A. Also each star alone (shift fixed at the joint value). Writes OUTDIR/LABEL.npz and
-OUTDIR/LABEL.txt (hypotheses ranked by the joint chi2).
+``--line``: wavelength check of known lines instead. ``FEATFILE`` gives ``label wave code`` of a list line; its
+family is removed from the baseline and the line itself (its own species, energies, damping, list + fitted gf)
+is the only hypothesis; fitted are log gf (+-1.5 dex) and a wavelength shift (+-0.5 Angstrom) common to all
+stars. The chunk velocity is the median of the two neighbouring chunks on each side.
+
+Notes
+-----
+For each feature and star (atmosphere, abundances and broadening as in the line-list fit: ``AGF_STARFIT``, state
+ITER of ``AGF_ROOT``; every corner of the bilinear model):
+
+- baseline: synthesis of a 3 Angstrom window with the current line list (feature absent);
+- hypotheses: a test line at the feature's wavelength, species x lower-level energy chi (0.5 eV grid, up to
+  0.8 eV below the ionisation potential), at three log gf around the weak-line estimate (:func:`astrogf.setup.proxy`,
+  calibrated on the DR17 Fe I lines), synthesized alone (no other lines or molecules); its transmission
+  multiplies the baseline (blend approximation), log transmission interpolated quadratically in log gf.
+
+Fit per hypothesis: one log gf and one wavelength shift (+-0.04 Angstrom) common to all stars, a linear
+continuum per star, pixels within 0.6 Angstrom. Also each star alone (shift fixed at the joint value). Writes
+``OUTDIR/LABEL.npz`` and ``OUTDIR/LABEL.txt`` (hypotheses ranked by the joint chi2).
 """
 import os, sys, shutil, tempfile, argparse, time
 from multiprocessing import Pool
@@ -55,10 +63,17 @@ G = {}
 
 
 def spname(code):
+    """Species name (e.g. ``"Fe I"``) of a code."""
     return SYM[int(code)] + (" II" if round(code % 1, 2) > 0 else " I")
 
 
 def hypotheses():
+    """All (species code, chi_low eV) pairs tested: ``CHI_STEP`` grid up to 0.8 eV below the ionisation potential.
+
+    Returns
+    -------
+    list of tuple
+    """
     out = []
     for code, ip in SPECIES.items():
         top = min(np.floor((ip - 0.8) / CHI_STEP) * CHI_STEP, CHI_MAX.get(code, 99))
@@ -68,14 +83,39 @@ def hypotheses():
 
 
 def group(code):
-    """test lines of one species: [(h, j)] in wavelength order, their offsets (A) from the feature"""
+    """Test lines of one species.
+
+    Parameters
+    ----------
+    code : float
+        Species code.
+
+    Returns
+    -------
+    hl : list of tuple
+        ``(hypothesis, gf_index)`` in wavelength order.
+    off : numpy.ndarray
+        Their offsets (Angstrom) from the feature, ``SPACE`` apart.
+    """
     hl = [(h, j) for h, (c, _) in enumerate(G["hyp"]) if c == code for j in range(3)]
     return hl, (np.arange(len(hl)) - (len(hl) - 1) / 2) * SPACE
 
 
 def task(job):
-    """job (feature, star, corner, None): baseline with the current list; (feature, star, corner, species): all test
-    lines of that species (every chi, three log gf), SPACE A apart, alone (no other lines, no molecules)"""
+    """Synthesize the baseline or one species' test lines (pool worker).
+
+    Parameters
+    ----------
+    job : tuple
+        ``(feature, star, corner, None)``: baseline with the current list. ``(feature, star, corner, species)``: all
+        test lines of that species (every chi, three log gf), ``SPACE`` Angstrom apart, alone (no other lines, no
+        molecules).
+
+    Returns
+    -------
+    tuple
+        The job key and the synthesis (or an error).
+    """
     fi, star, k, code = job
     s = C.STARS[star]
     lrec = G.get("linerec", {}).get(fi)
@@ -115,14 +155,39 @@ def task(job):
 
 
 def combine(rr, star, key):
-    """corner-weighted spectrum on corner 0's grid"""
+    """Corner-weighted spectrum on corner 0's grid.
+
+    Parameters
+    ----------
+    rr : dict
+        Syntheses keyed by job key + (corner,).
+    star : str
+    key : tuple
+
+    Returns
+    -------
+    wave, spec : numpy.ndarray
+    """
     cor = C.STARS[star]["corners"]
     wave = rr[key + (0,)][0]
     return wave, sum(wt * np.interp(wave, *rr[key + (k,)]) for k, (_, wt) in enumerate(cor))
 
 
 def chi2_lin(m, f, wq, x):
-    """chi2 after the best linear continuum: m (G x n) models, f, wq, x (n)"""
+    """chi2 after the best linear continuum, for many models at once.
+
+    Parameters
+    ----------
+    m : numpy.ndarray
+        Models (G x n).
+    f, wq, x : numpy.ndarray
+        Flux, weights and normalized wavelength (n).
+
+    Returns
+    -------
+    numpy.ndarray
+        chi2 per model.
+    """
     a11 = (wq * m * m).sum(1); a12 = (wq * x * m * m).sum(1); a22 = (wq * x * x * m * m).sum(1)
     b1 = (wq * m * f).sum(1); b2 = (wq * x * m * f).sum(1)
     det = a11 * a22 - a12 * a12
@@ -131,6 +196,7 @@ def chi2_lin(m, f, wq, x):
 
 
 def main():
+    """Command-line entry point (``python -m astrogf.carrier``); see the module docstring."""
     ap = argparse.ArgumentParser()
     ap.add_argument("iter", type=int)
     ap.add_argument("ncpu", type=int)

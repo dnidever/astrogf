@@ -1,7 +1,52 @@
-"""Configuration for the astrophysical log gf / vdW damping calibration (Jacobian least squares, Sun + Arcturus +
-further FTS benchmark stars: Aldebaran, eps Eri). AGF_STARS (comma list) selects the stars of a run.
+"""Configuration of the calibration: site paths, chunking, thresholds, priors, bounds and the stars.
 
-Everything tunable lives here. Site paths come from AGF_* environment variables (see below). See README.md for the method and the pipeline steps.
+Everything tunable lives here. Site paths come from environment variables, read at import:
+
+=================  ===========================================================  ================================
+variable           meaning                                                      default
+=================  ===========================================================  ================================
+``AGF_ROOT``       working directory: ``setup/``, ``obs/``, ``runs/``,          the current directory
+                   ``state/``, ``work/``, ``diag/``
+``AGF_SYNSPEC``    synspec install with ``python/`` (synple-derived package)    ``~/projects/synspec``
+                   and ``bin/`` (synspec54)
+``AGF_MARCS``      MARCS model atmospheres (``mod_z*/`` subdirectories)         ``~/atmos/MARCS_v3_2016``
+``AGF_ATOMLIST``   starting atomic list (offsets are relative to it)            synspec's ``gfATO.19.11``
+``AGF_ARCMOL``     molecular list of the giants (Arcturus-calibrated CN/CO/OH)  ``~/turbo/arcturus/gfMOLarc.20.11``
+``AGF_SUNMOL``     molecular list of the Sun and eps Eri                        synspec's ``gfMOLsun.20.11``
+``AGF_STARS``      stars of the run, comma separated                            ``sun,arcturus,aldebaran,epseri``
+``AGF_STARFIT``    directory of ``STAR.json`` from :mod:`astrogf.stepfit`:      unset
+                   atmospheres and abundances of step 1
+``AGF_ABU_FIXED``  extra atomic numbers whose abundance is never freed in the   unset
+                   line-list solve (e.g. ``23,58,60``)
+``AGF_FEATMASK``   file of rest-frame windows excluded from the fit             unset
+                   (``wave_A half_width_A [star] [# comment]``)
+``AGF_SUN_ABU``    solar C/N/O override (``6:8.56,7:7.98``, or ``gas07``)        ``SUN_ABU_DEFAULT``
+=================  ===========================================================  ================================
+
+Notes
+-----
+``STARS`` holds one dict per star; ``ALL_STARS`` keeps every configured star and ``STARS`` only those selected by
+``AGF_STARS``. Keys of a star:
+
+- ``corners``: list of (MARCS model file, weight); the base spectrum is the weighted sum (bilinear in Teff and
+  log g, see ``_bilin``).
+- ``jac_corner``: index of the corner used for the finite-difference runs (usually the largest weight).
+- ``mh``, ``am``, ``vmicro``: [M/H], [alpha/M] and microturbulence (km/s) of the synthesis.
+- ``mu1``: True for disk-centre intensity (the solar atlases), False for flux.
+- ``molists``: molecular line lists.
+- ``dw``: synthesis step (negative: uniform in ln lambda, abs(dw) Angstrom at mid-chunk).
+- ``fwhm``: Gaussian broadening after synthesis (km/s): instrument, macroturbulence, rotation.
+- ``vsys``: prior centre (km/s) of the per-chunk velocity.
+- ``sigma``, ``floor``: noise (0: per-pixel sigma of the obs file) and model-error floor of the pixel weight.
+- ``fit_abund``, ``xh``, ``cno``: free per-element abundances in the line-list solve; start [X/H] per element;
+  absolute log epsilon of C, N, O.
+- ``proxy_t``, ``proxy_min``, ``strong_proxy``, ``mask_resid``: (T, log Pe) of the strength proxy, candidate and
+  damping thresholds, residual mask level.
+- ``feat``: (feature threshold, line match tolerance in Angstrom, depth at ``proxy_min``) for
+  :mod:`astrogf.rescue` and :mod:`astrogf.missing`.
+
+To add a star, add an entry to ``STARS`` (copy the most similar one), prepare ``obs/STAR.npz`` and select it with
+``AGF_STARS``; see the documentation's configuration page.
 """
 import os
 
@@ -225,8 +270,17 @@ STARS = {
 
 
 def _apply_starfit(d):
-    """AGF_STARFIT=DIR: take each star's atmosphere and abundances from DIR/STAR.json (astrogf.stepfit, step 1).
-    Model structure: bilinear in Teff / log g at the MARCS [M/H] node nearest the fitted [M/H] (abundances exact)."""
+    """Take each star's atmosphere and abundances from ``DIR/STAR.json`` (``AGF_STARFIT``).
+
+    Called at import when ``AGF_STARFIT`` is set. The JSON files are the output of :mod:`astrogf.stepfit` (step 1).
+    The model structure is bilinear in Teff and log g at the MARCS [M/H] node nearest the fitted [M/H]; the
+    abundances, vmicro and broadening are taken exactly. The Sun is never changed.
+
+    Parameters
+    ----------
+    d : str
+        Directory with one ``STAR.json`` per star.
+    """
     import json
     tn = [2800, 2900, 3000, 3100, 3200, 3300, 3400, 3500, 3600, 3700, 3800, 3900, 4000] + list(range(4250, 8001, 250))
     for star, s in STARS.items():
@@ -261,7 +315,19 @@ ABU_STARS = [k for k in STARS if STARS[k]["fit_abund"]]   # stars with free per-
 
 
 def load_families(fn=None):
-    """families.npz as a dict; older files (p_sun/p_arc, c_sun/c_arc) get the per-star keys p_STAR / c_STAR"""
+    """Read the families file of a setup.
+
+    Parameters
+    ----------
+    fn : str, optional
+        Path of ``families.npz`` (default ``SETUPDIR/families.npz``).
+
+    Returns
+    -------
+    dict
+        Arrays of the file. Older files with ``p_sun``/``p_arc``, ``c_sun``/``c_arc`` also get the per-star keys
+        ``p_STAR`` / ``c_STAR``.
+    """
     import numpy as np
     fam = dict(np.load(fn or SETUPDIR + "families.npz"))
     for old, new in (("sun", "sun"), ("arc", "arcturus")):
@@ -272,7 +338,21 @@ def load_families(fn=None):
 
 
 def state_abund(st, star):
-    """{Z: offset} of a star's fitted abundances in a state (older states: abu_val is Arcturus's)"""
+    """A star's fitted abundance offsets in a state.
+
+    Parameters
+    ----------
+    st : dict
+        A state (``state/iterNN.npz`` contents).
+    star : str
+        Star name.
+
+    Returns
+    -------
+    dict
+        ``{Z: offset_dex}`` of the nonzero offsets; empty for stars without ``fit_abund``. Older states, whose
+        ``abu_val`` is Arcturus's, are understood.
+    """
     if not ALL_STARS[star]["fit_abund"]:
         return {}
     key = "abu_val_" + star
@@ -288,7 +368,29 @@ REF_DLAM = 0.01                       # A: reference spacing for PER_ANGSTROM
 
 
 def abundances(star, abu_offsets=None):
-    """log eps array (99 elements) for a star; abu_offsets = {Z: dex} from the fit (fit_abund stars)."""
+    """log epsilon abundances (99 elements) of a star.
+
+    Parameters
+    ----------
+    star : str
+        Key of ``ALL_STARS``.
+    abu_offsets : dict, optional
+        ``{Z: dex}`` added on top (the abundances fitted in the line-list solve).
+
+    Returns
+    -------
+    numpy.ndarray
+        log epsilon (H = 12), floored at -5.
+
+    Notes
+    -----
+    Start from synspec's solar mix (Grevesse, Asplund & Sauval 2007, ``synspec.atomic.solar``). For stars other
+    than the Sun: all metals are scaled by ``mh``; the alpha elements (O, Ne, Mg, Si, S, Ar, Ca, Ti) get ``am`` on
+    top; ``xh`` sets [X/H] per element and ``cno`` sets absolute log epsilon of C, N, O.
+
+    For the Sun, C, N and O default to the 1D-molecular values of ``SUN_ABU_DEFAULT``. ``AGF_SUN_ABU`` overrides them
+    (e.g. ``"6:8.56,7:7.98"``, absolute log epsilon); ``AGF_SUN_ABU=gas07`` restores the plain GAS07 mix.
+    """
     import sys
     sys.path.insert(0, SYNPY)
     import numpy as np

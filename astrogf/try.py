@@ -1,14 +1,21 @@
-"""Exact check of slider changes: re-synthesize the affected chunk(s) with synspec and compare with the slider's
-linear / curve-of-growth prediction.
+"""Exact check of slider changes: re-synthesize the affected chunk(s) with synspec and compare with the slider.
 
-usage: python -m astrogf.try CHANGES.json [--ncpu N] [--out DIR]
-  CHANGES.json   what the slider page's "Copy changes" button gives (iteration, changes[], abund[])
-For every chunk with a changed line (and, for abundance changes, every chunk of the run's range given by
---chunks I0:I1, default only chunks with line changes), each star's corner models are synthesized with the changed
-line list / abundances (agf_run's task, in a scratch directory under ROOT/try/), broadened and put on the observed pixels with the
-fit's own velocity and continuum (agf_solve.star_block, as the slider does). Writes DIR/try_cNNNN.png (default ROOT/diag/try/)
-and prints the rms per star: fit model, exact new model, slider prediction (both forms).
-Nothing in the fit's own directories (runs/, state/) is written.
+Usage
+-----
+::
+
+    python -m astrogf.try CHANGES.json [--ncpu N] [--out DIR] [--chunks I0:I1]
+
+``CHANGES.json`` is what the slider page's "Copy changes" button gives (iteration, changes, abund).
+
+Notes
+-----
+For every chunk with a changed line (and, for abundance changes, every chunk of ``--chunks``), each star's corner
+models are synthesized with the changed line list / abundances (the task of :mod:`astrogf.run`, in a scratch
+directory), broadened and put on the observed pixels with the fit's own velocity and continuum
+(:func:`astrogf.solve.star_block`, as the slider does). Writes ``DIR/try_cNNNN.png`` (default
+``ROOT/diag/try/``) and prints the rms per star: fit model, exact new model, slider prediction (both forms).
+Nothing in ``runs/`` or ``state/`` is written.
 """
 import os, sys, json, shutil, argparse
 from multiprocessing import Pool
@@ -22,7 +29,26 @@ SV.DRY = True
 
 
 def predict(B, d, gl, abund_d, typ):
-    """slider prediction from star_block pieces: (linear, curve of growth) normalized-by-continuum models"""
+    """Slider prediction from :func:`astrogf.solve.star_block` pieces.
+
+    Parameters
+    ----------
+    B : dict
+        Star block.
+    d : array_like
+        Change (dex) of each line parameter of the block.
+    gl : list
+        Global parameters (unused).
+    abund_d : dict
+        ``{global_index: dex}`` abundance changes.
+    typ : numpy.ndarray
+        Parameter type (0 gf, 1 damping).
+
+    Returns
+    -------
+    linear, cog : numpy.ndarray
+        Model (times the continuum) from the linear and curve-of-growth forms.
+    """
     m, cont = B["m"], B["cont"]
     lin = m.copy(); A = -np.log(np.maximum(m, 1e-4))
     cols = [(B["J"][:, j] / cont, dd, typ[j] == 0) for j, dd in enumerate(d) if dd]
@@ -35,6 +61,7 @@ def predict(B, d, gl, abund_d, typ):
 
 
 def main():
+    """Command-line entry point (``python -m astrogf.try``); see the module docstring."""
     ap = argparse.ArgumentParser()
     ap.add_argument("changes")
     ap.add_argument("--ncpu", type=int, default=8)

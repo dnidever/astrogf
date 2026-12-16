@@ -1,8 +1,12 @@
-"""synspec runs for one chunk: flux (Arcturus) or disk-centre specific intensity (Sun, mu = 1).
+"""One synspec run for one chunk: flux, or disk-centre specific intensity (mu = 1).
 
-Disk-centre intensity: an extra fort.55 record "NMU0 ANG0 IFLUX" = "1 1.0 1" makes synspec write the mu = 1
-intensity to unit 10 (records: wave, flux, I) and the continuum intensity to unit 18. With one angle and zero
-weight, the flux columns (fort.7 and fort.10 col 2) are 0, so only fort.10/18 are used.
+Notes
+-----
+Disk-centre intensity: an extra ``fort.55`` record ``"NMU0 ANG0 IFLUX" = "1 1.0 1"`` makes synspec write the
+mu = 1 intensity to unit 10 (records: wave, flux, I) and the continuum intensity to unit 18. With one angle and
+zero weight the flux columns (``fort.7`` and ``fort.10`` column 2) are 0, so only ``fort.10`` / ``fort.18`` are
+used. Importing this module patches ``synspec.synthesis.write55`` to add that record for ``mu1`` stars, and puts
+``AGF_SYNSPEC/bin`` on the ``PATH``.
 """
 import os, sys, io, shutil, tempfile, contextlib
 import numpy as np
@@ -32,8 +36,31 @@ def _read_records(fn, ncol):
 
 
 def run(star, atomfile, w0, w1, corner, abund, workroot=None):
-    """Synthesize [w0, w1] (A, air) for `star` with the atomic list `atomfile` (a .11 with its .00) on corner
-    model `corner`. Returns (wave, normalized spectrum) on a uniform ln-lambda grid."""
+    """Synthesize one wavelength range of one star with synspec.
+
+    Parameters
+    ----------
+    star : str
+        Key of ``config.STARS``: sets the model atmospheres, molecular lists, vmicro, [M/H], [alpha/M], step and
+        whether the flux or the disk-centre intensity is computed (``mu1``).
+    atomfile : str
+        Atomic line list (``.11`` with its ``.00``).
+    w0, w1 : float
+        Air wavelength range (Angstrom).
+    corner : int
+        Index into the star's ``corners`` (model atmosphere).
+    abund : numpy.ndarray
+        log epsilon of 99 elements (see :func:`astrogf.config.abundances`).
+    workroot : str, optional
+        Parent of the temporary run directory (default ``config.WORKDIR``). The directory is removed afterwards.
+
+    Returns
+    -------
+    wave : numpy.ndarray
+        Wavelengths (Angstrom), uniform in ln lambda.
+    spec : numpy.ndarray
+        Continuum-normalized flux, or disk-centre intensity for ``mu1`` stars (float32).
+    """
     s = C.STARS[star]
     atmod = s["corners"][corner][0]
     lists = [atomfile] + list(s["molists"])

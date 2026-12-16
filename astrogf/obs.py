@@ -1,17 +1,28 @@
-"""Prepare observed spectra as compact npz files (run locally, where the atlases are; then copy obs/ to Tempest).
+"""Prepare the atlas spectra (Sun, Arcturus) as compact npz files: ``obs/STAR.npz``.
 
-usage: python -I -m astrogf.obs arcturus ARCTURUS_DIR      (dir with atlas/ab*., from python -m astrogf.download arcturus)
-       python -I -m astrogf.obs sun NSO_DIR [NSO_DIR ...]   (dirs with NSO ph*/wn* files)
+Run locally, where the atlases are, then copy ``obs/`` to the cluster.
 
-Output obs/{star}.npz: wave (A, in the synthesis frame: air, star at rest up to a small residual velocity),
-flux (roughly normalized; the solver fits a linear continuum per chunk), ok (usable pixel), tell (telluric T).
+Usage
+-----
+::
 
-Frames:
+    python -I -m astrogf.obs arcturus ARCTURUS_DIR      # dir with atlas/ab*. (python -m astrogf.download arcturus)
+    python -I -m astrogf.obs sun NSO_DIR [NSO_DIR ...]   # dirs with NSO ph*/wn* files
+
+Outputs
+-------
+``AGF_ROOT/obs/STAR.npz``: ``wave`` (Angstrom, in the synthesis frame: air, star at rest up to a small residual
+velocity), ``flux`` (roughly normalized; the solver fits a linear continuum per chunk), ``ok`` (usable pixel),
+``tell`` (telluric transmission).
+
+Notes
+-----
 - Arcturus (Hinkle+1995, vacuum wavenumbers): summer and winter spectra of every page averaged on one grid (see
-  arcturus()); same frame convention as the earlier calibration: per-block / per-season
-  corrections from atlasvel.py, then model_air * (1 + V0/c) = atlas, V0 = 82.0 km/s -> wave = atlas / (1 + V0/c).
-- Sun (NSO disk-centre atlases, vacuum wavenumbers): vacuum -> air with the IAU (Morton 2000) formula; the solar
-  residual velocity (grav. redshift - convective blueshift) is left to the fitted velocity (prior STARS vsys).
+  :func:`arcturus`), with the per-block / per-season corrections of :mod:`astrogf.atlasvel`, then
+  model_air (1 + V0/c) = atlas with V0 = 82.0 km/s, i.e. wave = atlas / (1 + V0/c).
+- Sun (NSO disk-centre atlases, vacuum wavenumbers): vacuum to air with the IAU (Morton 2000) formula; the solar
+  residual velocity (gravitational redshift minus convective blueshift) is left to the fitted velocity (prior
+  ``STARS`` ``vsys``).
 """
 import sys, os, glob
 import numpy as np
@@ -23,6 +34,18 @@ OUT = os.path.join(os.environ.get("AGF_ROOT", os.getcwd()), "obs")    # AGF_ROOT
 
 
 def vac2air(w):
+    """Vacuum to air wavelengths (IAU, Morton 2000).
+
+    Parameters
+    ----------
+    w : numpy.ndarray
+        Vacuum wavelengths (Angstrom).
+
+    Returns
+    -------
+    numpy.ndarray
+        Air wavelengths (Angstrom).
+    """
     s2 = (1e4 / w) ** 2
     n = 1 + 0.0000834254 + 0.02406147 / (130 - s2) + 0.00015998 / (38.9 - s2)
     return w / n
@@ -35,12 +58,32 @@ def _box(y, n):
 
 
 def arcturus(d, dlnl=2.0e-6, trim=0.5, ntap=7, maxdiff=0.04):
-    """Hinkle atlas: summer and winter (telluric-corrected) spectra of every page, merged onto one ln-lambda grid.
-    Each page/season: per-block velocity correction (astrogf.atlasvel), page edges (trim cm-1) dropped, usable where
-    T > TMIN and 0.02 < flux < 1.15, weight T^2 tapered to zero over ntap pixels towards every mask/page edge.
-    Where the contributions disagree (5-pixel mean |deviation| > maxdiff/2, i.e. |summer - winter| > maxdiff)
-    the pixel is masked: a telluric residual in one season. Interleaving the two seasons point by point (as before)
-    made the spectrum zig-zag by the 1-3% summer-winter differences."""
+    """Merge the Hinkle+1995 Arcturus atlas pages onto one ln-lambda grid.
+
+    Each page and season (summer, winter; telluric-corrected) gets the per-block velocity correction of
+    :mod:`astrogf.atlasvel`, loses its edges (`trim` cm-1) and is usable where T > ``TMIN`` and 0.02 < flux < 1.15.
+    Contributions are weighted by T**2, tapered to zero over `ntap` pixels towards every mask or page edge. Where
+    the contributions disagree (abs(summer - winter) > `maxdiff`) the pixel is masked: a telluric residual in one
+    season.
+
+    Parameters
+    ----------
+    d : str
+        Directory with ``atlas/ab*.`` pages.
+    dlnl : float, optional
+        Grid step in ln lambda.
+    trim : float, optional
+        Page edges dropped (cm-1).
+    ntap : int, optional
+        Taper length (pixels).
+    maxdiff : float, optional
+        Summer-winter disagreement that masks a pixel.
+
+    Returns
+    -------
+    wave, flux, ok, tell : numpy.ndarray
+        Air wavelength (rest frame), normalized flux, usable mask, telluric transmission.
+    """
     from .atlasvel import sigfac
     segs = []
     for f in sorted(glob.glob(os.path.join(d, "atlas", "ab*."))):
@@ -104,6 +147,19 @@ def _read_nso(f):
 
 
 def sun(dirs):
+    """Read and merge the NSO disk-centre atlases.
+
+    Parameters
+    ----------
+    dirs : list of str
+        Directories with NSO ``ph*`` / ``wn*`` files.
+
+    Returns
+    -------
+    wave, flux, ok, tell : numpy.ndarray
+        Concatenated (unsorted) air wavelength, normalized intensity, usable mask, telluric transmission.
+        Interpolated stretches of photatl (runs of zero second difference) are masked.
+    """
     W, F, OK, T = [], [], [], []
     for d in dirs:
         for f in sorted(glob.glob(os.path.join(d, "ph*")) + glob.glob(os.path.join(d, "wn*"))):
@@ -134,6 +190,7 @@ def sun(dirs):
 
 
 def main():
+    """Command-line entry point (``python -I -m astrogf.obs``); see the module docstring."""
     star = sys.argv[1]
     w, f, ok, t = arcturus(sys.argv[2]) if star == "arcturus" else sun(sys.argv[2:])
     o = np.argsort(w, kind="stable")

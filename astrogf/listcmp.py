@@ -1,22 +1,28 @@
-"""Compare whole atomic lists on the benchmark-star atlases (STARS) (e.g. starting list vs calibrated list vs APOGEE DR17).
+"""Compare whole atomic lists on the benchmark-star atlases (e.g. starting list vs calibrated list vs APOGEE DR17).
 
-usage:
-  python -m astrogf.listcmp run NCPU name=LIST.11[@W0:W1] [name=LIST.11 ...] [--iter N] [--chunks I0:I1]
-      Synthesizes every model corner of each chunk with each list (lines within the list's own wavelength coverage
-      W0:W1 only, e.g. dr17=dr17atoms.11@15000:17000). Lists without the 999999.9999 nm end record get one. Stars with fitted abundances (fit_abund) are synthesized
-      twice per list: with the starting abundances ("start") and with the abundances fitted at state ITER ("fit").
-  python -m astrogf.listcmp chi2 [--out diag/listcmp] [--lists a,b,c]
-      Per chunk and per star: corner interpolation, Gaussian broadening (STARS fwhm), then a fit of velocity and a
-      linear continuum for each list separately. chi2 uses one common pixel set for all lists: usable atlas pixels
-      that are not deep cores (< DEEP_CORE) in any list's model. No residual clipping. Writes OUT_chunks.txt and
-      prints the totals.
-  python -m astrogf.listcmp plot W0 W1 [--out FILE.png] [--lists a,b,c] [--abund start|fit] [--changes LIST.11 [--base BASE.11]]
-      Atlas and each list's model (after the same nuisance fit) for both stars over [W0, W1], with residuals.
-      --changes LIST.11 (a calibrated list from astrogf.apply) marks every line that differs from the starting
-      list (see mark_changes).
+Usage
+-----
+::
 
-The molecular lists, atmospheres and broadening are the same for every atomic list (agf_config), so differences
-come from the atomic list alone.
+    python -m astrogf.listcmp run NCPU name=LIST.11[@W0:W1] [name=LIST.11 ...] [--iter N] [--chunks I0:I1]
+    python -m astrogf.listcmp chi2 [--out diag/listcmp] [--lists a,b,c]
+    python -m astrogf.listcmp plot W0 W1 [--out FILE.png] [--lists a,b,c] [--abund start|fit]
+                                         [--changes LIST.11 [--base BASE.11]]
+
+- ``run``: synthesizes every model corner of each chunk with each list (only lines within the list's own
+  coverage W0:W1, e.g. ``dr17=dr17atoms.11@15000:17000``). Lists without the 999999.9999 nm end record get one.
+  Stars with fitted abundances are synthesized twice per list: with the starting abundances (``start``) and with
+  those fitted at state ITER (``fit``). Output in ``runs/listcmp/``.
+- ``chi2``: per chunk and star, corner interpolation, Gaussian broadening, then a velocity and linear-continuum
+  fit for each list separately. chi2 uses one common pixel set for all lists (usable pixels that are not deep
+  cores in any list's model), no residual clipping. Writes ``OUT_chunks.txt`` and prints the totals.
+- ``plot``: atlas and each list's model over [W0, W1], with residuals. ``--changes`` marks every line that
+  differs from the starting list (see :func:`mark_changes`).
+
+Notes
+-----
+The molecular lists, atmospheres and broadening are the same for every atomic list (:mod:`astrogf.config`), so
+differences come from the atomic list alone.
 """
 import os, sys, argparse, shutil, tempfile, time, glob
 from multiprocessing import Pool
@@ -30,18 +36,45 @@ ABL = {s: (["start", "fit"] if C.STARS[s]["fit_abund"] else ["start"]) for s in 
 
 
 def load_obs():
+    """Prepared spectra of all ``STARS`` with an ``obs/`` file.
+
+    Returns
+    -------
+    dict
+    """
     return {s: dict(np.load(C.OBSDIR + s + ".npz")) for s in C.STARS if os.path.exists(C.OBSDIR + s + ".npz")}
 
 
 def load_chunks():
-    """The chunking the comparison synthesis was run with (saved in OUT on the first run), so that a later setup
-    in the same AGF_ROOT, or another AGF_ROOT reading these models, uses the right windows."""
+    """The chunking the comparison synthesis was run with.
+
+    Saved in ``runs/listcmp/`` on the first run, so a later setup in the same ``AGF_ROOT``, or another ``AGF_ROOT``
+    reading these models, uses the right windows.
+
+    Returns
+    -------
+    dict
+    """
     f = OUT + "chunks.npz"
     return dict(np.load(f if os.path.exists(f) else C.SETUPDIR + "chunks.npz"))
 G = {}
 
 
 def kernel(fwhm, dlnl):
+    """Normalized Gaussian kernel on a uniform ln-lambda grid.
+
+    Parameters
+    ----------
+    fwhm : float
+        FWHM in km/s.
+    dlnl : float
+        Grid step in ln lambda.
+
+    Returns
+    -------
+    numpy.ndarray
+        Kernel of odd length (+-5 sigma).
+    """
     s = fwhm / CL / 2.3548 / dlnl
     x = np.arange(-int(5*s) - 1, int(5*s) + 2)
     k = np.exp(-0.5 * (x / s) ** 2)
@@ -49,12 +82,38 @@ def kernel(fwhm, dlnl):
 
 
 def conv(y, k):
+    """Convolve with edge padding (constant end values).
+
+    Parameters
+    ----------
+    y : numpy.ndarray
+        Spectrum.
+    k : numpy.ndarray
+        Kernel (odd length).
+
+    Returns
+    -------
+    numpy.ndarray
+        Same length as `y`.
+    """
     n = len(k) // 2
     return np.convolve(np.concatenate([np.full(n, y[0]), y, np.full(n, y[-1])]), k, "valid")
 
 
 # ------------------------------------------------------------------------------------------------ synthesis
 def task(job):
+    """Synthesize one list, star, abundance mode, chunk and corner (pool worker).
+
+    Parameters
+    ----------
+    job : tuple
+        ``(name, chunk, star, abund_mode, corner)``.
+
+    Returns
+    -------
+    job : tuple
+    ok : True or str
+    """
     name, c, star, ab, corner = job
     out = OUT + "tmp/{}_{}_{}_c{:04d}_k{}.npz".format(name, star, ab, c, corner)
     if os.path.exists(out):
@@ -79,6 +138,12 @@ def task(job):
 
 
 def run(arg):
+    """The ``run`` subcommand: synthesize every list on every chunk.
+
+    Parameters
+    ----------
+    arg : argparse.Namespace
+    """
     ch = load_chunks()
     if not os.path.exists(OUT + "chunks.npz"):
         os.makedirs(OUT, exist_ok=True)
@@ -123,7 +188,13 @@ def run(arg):
 
 # ------------------------------------------------------------------------------------------------ comparison
 def available():
-    """{(name, star, ab): set(chunks)} with all corners present"""
+    """Synthesized models with all corners present.
+
+    Returns
+    -------
+    dict
+        ``{(name, star, abund_mode): set(chunks)}``.
+    """
     have = {}
     for f in glob.glob(OUT + "tmp/*_k0.npz"):
         name, star, ab, cs, _ = os.path.basename(f)[:-4].rsplit("_", 4)
@@ -134,6 +205,20 @@ def available():
 
 
 def model(name, star, ab, c):
+    """Corner-interpolated, broadened model of a list in a chunk.
+
+    Parameters
+    ----------
+    name : str
+    star : str
+    ab : str
+        ``"start"`` or ``"fit"``.
+    c : int
+
+    Returns
+    -------
+    wave, spec : numpy.ndarray
+    """
     s = C.STARS[star]
     sp = [np.load(OUT + "tmp/{}_{}_{}_c{:04d}_k{}.npz".format(name, star, ab, c, k)) for k in range(len(s["corners"]))]
     wave = sp[0]["wave"]
@@ -142,6 +227,18 @@ def model(name, star, ab, c):
 
 
 def obs_window(star, f0, f1):
+    """Usable observed pixels and weights in a window (as :func:`astrogf.solve.obs_window`, without the
+    feature mask).
+
+    Parameters
+    ----------
+    star : str
+    f0, f1 : float
+
+    Returns
+    -------
+    w, f, wt : numpy.ndarray
+    """
     o = G["obs"][star]
     i0, i1 = np.searchsorted(o["wave"], [f0, f1])
     w, f, ok = o["wave"][i0:i1], o["flux"][i0:i1].astype(float), o["ok"][i0:i1]
@@ -153,7 +250,26 @@ def obs_window(star, f0, f1):
 
 
 def nuisance(wave, Bb, ow, of, owt, vsys):
-    """fit velocity and linear continuum; returns model on ow"""
+    """Fit velocity and linear continuum.
+
+    Parameters
+    ----------
+    wave, Bb : numpy.ndarray
+        Broadened model.
+    ow, of, owt : numpy.ndarray
+        Observed pixels and weights.
+    vsys : float
+        Velocity prior centre (km/s).
+
+    Returns
+    -------
+    M : numpy.ndarray
+        Model times continuum on `ow`.
+    m : numpy.ndarray
+        Normalized model on `ow`.
+    v : float
+        Velocity (km/s).
+    """
     dB = np.gradient(Bb, wave)
     x = (ow - ow.mean()) / max(np.ptp(ow) / 2, 1e-6)
     v = vsys
@@ -177,6 +293,21 @@ def nuisance(wave, Bb, ow, of, owt, vsys):
 
 
 def chunk_models(c, star, keys, f0, f1):
+    """Every list's model in one chunk and star, on a common pixel set.
+
+    Parameters
+    ----------
+    c : int
+    star : str
+    keys : list of tuple
+        ``(name, abund_mode)``.
+    f0, f1 : float
+
+    Returns
+    -------
+    tuple or None
+        ``(ow, of, owt, use, models)``; `use` excludes deep cores of any model.
+    """
     ow, of, owt = obs_window(star, f0, f1)
     if len(ow) < 20:
         return None
@@ -190,6 +321,12 @@ def chunk_models(c, star, keys, f0, f1):
 
 
 def chi2(arg):
+    """The ``chi2`` subcommand: per-chunk chi2 of every list.
+
+    Parameters
+    ----------
+    arg : argparse.Namespace
+    """
     G["obs"] = load_obs()
     ch = load_chunks()
     have = available()
@@ -247,20 +384,35 @@ SYM = {1: "H", 2: "He", 3: "Li", 4: "Be", 5: "B", 6: "C", 7: "N", 8: "O", 9: "F"
 
 
 def species(code):
+    """Species name (e.g. ``"Fe II"``) of a code."""
     z = int(np.floor(code + 1e-6)); ion = int(round((code - z) * 100))
     return "{} {}".format(SYM.get(z, str(z)), "I" * (ion + 1))
 
 
 def mark_changes(axes, stars, listfile, w0, w1, thr=0.02, base=None):
-    """Ticks at every line that differs between the starting list and `listfile`, at the line's own wavelength,
-    in each star's panel where the line is strong enough to see (proxy > PROXY_MIN - 0.5, at the new gf).
-      red      gf changed (own parameter; label: species, delta gf, delta log gamma6)
-      green    damping changed (own parameter)
-      magenta  rescued line (was far too weak; started from astrogf.rescue)
-      dashed   damping changed by the species-wide offset only (agf_apply --dmp-species), unlabelled
-      cyan     line added to the starting list (astrogf.addlines; needs base=the merged list the fit started from,
-               since listfile is compared with base line by line); label "+species"
-    Labels go above the top panel; nearby lines of one species with the same changes share a label."""
+    """Mark every line that differs between the starting list and `listfile`.
+
+    Ticks at the line's own wavelength, in each star's panel where it is strong enough to see (proxy >
+    ``PROXY_MIN - 0.5`` at the new gf). Colours: red, gf changed (own parameter; label: species, delta gf,
+    delta log gamma6); green, damping changed (own parameter); magenta, rescued line; dashed, damping changed by the
+    species-wide offset only (``astrogf.apply --dmp-species``); cyan, line added to the starting list
+    (:mod:`astrogf.addlines`; needs `base`). Labels go above the top panel; nearby lines of one species with the
+    same changes share a label.
+
+    Parameters
+    ----------
+    axes : list of matplotlib.axes.Axes
+        One panel per star.
+    stars : list of str
+    listfile : str
+        Calibrated list (from :mod:`astrogf.apply`).
+    w0, w1 : float
+        Range (Angstrom).
+    thr : float, optional
+        Minimum change (dex) marked.
+    base : str, optional
+        The merged list the fit started from, if lines were added.
+    """
     import matplotlib.transforms as mt
     from .setup import proxy
     a = L.read(base or C.ATOMLIST); b = L.read(listfile)
@@ -310,6 +462,12 @@ def mark_changes(axes, stars, listfile, w0, w1, thr=0.02, base=None):
 
 
 def plot(arg):
+    """The ``plot`` subcommand: atlas and each list's model over a range.
+
+    Parameters
+    ----------
+    arg : argparse.Namespace
+    """
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -358,6 +516,7 @@ def plot(arg):
 
 
 def main():
+    """Command-line entry point (``python -m astrogf.listcmp``); see the module docstring."""
     ap = argparse.ArgumentParser()
     sp = ap.add_subparsers(dest="cmd", required=True)
     r = sp.add_parser("run"); r.add_argument("ncpu", type=int); r.add_argument("lists", nargs="+")

@@ -1,19 +1,39 @@
-"""Step 3: Gauss-Newton update from one iteration's synthesis -> state/iter{N+1}.npz and diag/iterNN_*.txt
+r"""Gauss-Newton update from one iteration's synthesis: ``state/iter{N+1}.npz`` and ``diag/iterNN_*.txt``.
 
-usage: python -m astrogf.solve ITER [--no-prune] [--broadening STAR] [--chunks I0:I1]
+Usage
+-----
+::
 
-Model of an observed pixel (star s, chunk c):  M = (a0 + a1 x) * [G_s * B](lambda / (1 + v/c))
-  B   = sum_k w_k base_k                (corner-interpolated synthesis, current parameters)
-  G_s = Gaussian broadening (STARS fwhm)
-  dM/dtheta_p = (a0 + a1 x) * [G_s * R_p](...),  R_p = (run - base_jac) / delta on p's influence interval
-  dM/dA_sX (abundance of element X in star s, fit_abund stars) ~ sum of the gf responses of X's active families (line opacity
-          ~ N_X gf for trace species; the small effect on electrons/continuum is ignored)
-Local parameters per chunk: gf / damping offsets of its families, and per star (v, a0, a1). Global: the free
-per-star abundances (Sun fixed: it sets the gf scale). Solved with the Schur complement: global step from sum_c (A_gg - A_gl A_ll^-1 A_lg), then
-each chunk's local step. Priors: Gaussian on every line parameter (centre 0 = starting list), velocity, abundance;
-hard bounds by an active-set re-solve; per-iteration step limits (MAXSTEP).
-Pruning (first iteration with a Jacobian): parameters whose data-only sigma exceeds SENS_MAX_SIG are frozen,
-then of any pair with |rho| > RHO_TIE the less constrained one is frozen.
+    python -m astrogf.solve ITER [--no-prune] [--broadening STAR] [--chunks I0:I1] [--dump] [--dry]
+
+- ``--broadening STAR``: chi2 of weak lines against the broadening FWHM (no state written).
+- ``--dump``: save observed / model / predicted spectra per chunk (``diag/iterNN_dump_cCCCC.npz``).
+- ``--dry``: diagnostics only (no state, Jacobian cache or diag tables written).
+
+Notes
+-----
+Model of an observed pixel (star s, chunk c):
+
+.. math::
+
+    M = (a_0 + a_1 x)\,[G_s * B](\lambda / (1 + v/c)), \qquad B = \sum_k w_k\,\mathrm{base}_k
+
+with :math:`G_s` the Gaussian broadening (``STARS`` ``fwhm``). The derivative in a line parameter is
+:math:`(a_0 + a_1 x)[G_s * R_p]` with :math:`R_p = (\mathrm{run} - \mathrm{base}_{jac})/\delta` on the
+parameter's influence interval. The derivative in the abundance of element X in star s (``fit_abund`` stars) is
+approximated by the sum of the gf responses of X's active families (line opacity scales as N_X gf for trace
+species; electron and continuum effects are ignored).
+
+Local parameters per chunk: the gf / damping offsets of its families, and per star the velocity and a linear
+continuum (a0, a1). Global parameters: the free per-star abundances (the Sun's are fixed: they set the gf
+scale). The global step is solved with the Schur complement, :math:`\sum_c (A_{gg} - A_{gl} A_{ll}^{-1}
+A_{lg})`, then each chunk's local step. Gaussian priors on every line parameter (centre 0 = starting list, or
+the lab gf), velocity and abundance; hard bounds by an active-set re-solve; per-iteration step limits
+(``MAXSTEP``) and a per-parameter trust region that shrinks when steps oscillate.
+
+Pruning (first iteration with a Jacobian): parameters whose data-only sigma exceeds ``SENS_MAX_SIG`` are frozen,
+then of any pair with abs(rho) > ``RHO_TIE`` the less constrained one. A non-lab gf pinned at a bound freezes
+its family's damping at the start value.
 """
 import os, sys, argparse
 import numpy as np
@@ -23,7 +43,19 @@ CL = 299792.458
 
 
 def load_state(it):
-    """state of iteration it; older states (one Arcturus abundance vector, two stars) are converted"""
+    """State of an iteration, with older layouts converted.
+
+    Parameters
+    ----------
+    it : int
+        Iteration.
+
+    Returns
+    -------
+    dict
+        ``state/iterNN.npz``. A single Arcturus abundance vector (``abu_val``) becomes ``abu_val_arcturus``; missing
+        per-star abundance and velocity arrays are filled with zeros / ``vsys``.
+    """
     st = dict(np.load(C.STATEDIR + "iter{:02d}.npz".format(it)))
     nz = len(st["abu_z"])
     if "abu_val" in st and "abu_val_arcturus" not in st:
@@ -37,11 +69,37 @@ def load_state(it):
 
 
 def glob_list(st):
-    """global (abundance) parameters: [(star, Z)], fit_abund stars in STARS order"""
+    """The global (abundance) parameters.
+
+    Parameters
+    ----------
+    st : dict
+        State.
+
+    Returns
+    -------
+    list of tuple
+        ``[(star, Z), ...]`` for the ``fit_abund`` stars in ``STARS`` order and the elements ``abu_z``.
+    """
     return [(s, int(z)) for s in C.ABU_STARS for z in st["abu_z"]]
 
 
 class Data:
+    """The fit's setup and observations: families, chunks, prepared spectra and rescued families.
+
+    Read through the module-level ``DATA`` object on first use.
+
+    Attributes
+    ----------
+    fam : dict
+        ``setup/families.npz``.
+    ch : dict
+        ``setup/chunks.npz``.
+    obs : dict
+        ``{star: prepared spectrum}`` (see :func:`load_obs`).
+    rescued : numpy.ndarray
+        Boolean per family: started from :mod:`astrogf.rescue`.
+    """
     def __init__(self):
         self.fam = C.load_families()
         self.ch = dict(np.load(C.SETUPDIR + "chunks.npz"))
@@ -53,6 +111,20 @@ class Data:
 
 
 def kernel(fwhm, dlnl):
+    """Normalized Gaussian kernel on a uniform ln-lambda grid.
+
+    Parameters
+    ----------
+    fwhm : float
+        FWHM in km/s.
+    dlnl : float
+        Grid step in ln lambda.
+
+    Returns
+    -------
+    numpy.ndarray
+        Kernel of odd length (+-5 sigma).
+    """
     s = fwhm / CL / 2.3548 / dlnl
     x = np.arange(-int(5*s) - 1, int(5*s) + 2)
     k = np.exp(-0.5 * (x / s) ** 2)
@@ -60,13 +132,50 @@ def kernel(fwhm, dlnl):
 
 
 def conv(y, k):
+    """Convolve with edge padding (constant end values).
+
+    Parameters
+    ----------
+    y : numpy.ndarray
+        Spectrum.
+    k : numpy.ndarray
+        Kernel (odd length).
+
+    Returns
+    -------
+    numpy.ndarray
+        Same length as `y`.
+    """
     n = len(k) // 2
     yp = np.concatenate([np.full(n, y[0]), y, np.full(n, y[-1])])
     return np.convolve(yp, k, "valid")
 
 
 def responses(it, st, c, star, run):
-    """{pid: (i0, i1, values)} on the synthesis grid: from this iteration's runs, else the cached Jacobian"""
+    """Responses (Jacobian columns) of the parameters of one chunk and star.
+
+    From this iteration's finite-difference runs when present (also cached as ``runs/iterNN/jac_STAR_cCCCC.npz``),
+    otherwise from the cached Jacobian of iteration ``st["jac_iter"]``.
+
+    Parameters
+    ----------
+    it : int
+        Iteration.
+    st : dict
+        State.
+    c : int
+        Chunk.
+    star : str
+        Star.
+    run : numpy.lib.npyio.NpzFile
+        ``runs/iterNN/STAR_cCCCC.npz``.
+
+    Returns
+    -------
+    dict
+        ``{pid: (i0, i1, values)}``: the response per dex on synthesis pixels ``i0:i1`` (the influence interval).
+        Empty if no Jacobian exists yet.
+    """
     cache = C.RUNDIR + "iter{:02d}/jac_{}_c{:04d}.npz".format(it, star, c)
     fam = DATA.fam
     if not bool(run["base_only"]):
@@ -96,8 +205,19 @@ def responses(it, st, c, star, run):
 
 
 def load_obs(star):
-    """prepared spectrum; usable runs shorter than C.OBS_MINRUN pixels (slivers between masked telluric regions, e.g.
-    flux 0.04-0.09 at 17656 / 17917 A in the Arcturus atlas) are dropped"""
+    """Prepared spectrum of a star, with short usable runs dropped.
+
+    Parameters
+    ----------
+    star : str
+        Star.
+
+    Returns
+    -------
+    dict
+        ``obs/STAR.npz`` with ``ok`` cleared on usable runs shorter than ``OBS_MINRUN`` pixels (slivers between
+        masked telluric regions).
+    """
     o = dict(np.load(C.OBSDIR + star + ".npz"))
     ok = o["ok"].astype(bool).copy()
     d = np.diff(np.concatenate([[0], ok.astype(int), [0]]))
@@ -109,6 +229,21 @@ def load_obs(star):
 
 
 def obs_window(star, f0, f1):
+    """Usable observed pixels and weights in a fit window.
+
+    Parameters
+    ----------
+    star : str
+        Star.
+    f0, f1 : float
+        Window (Angstrom).
+
+    Returns
+    -------
+    w, f, wt : numpy.ndarray
+        Wavelength, flux and weight of the usable pixels. Weight = 1 / (sigma**2 + floor**2), times the pixel
+        spacing over ``REF_DLAM`` when ``PER_ANGSTROM``; ``FEATURE_MASK`` windows are removed.
+    """
     o = DATA.obs[star]
     i0, i1 = np.searchsorted(o["wave"], [f0, f1])
     w, f, ok = o["wave"][i0:i1], o["flux"][i0:i1].astype(float), o["ok"][i0:i1]
@@ -124,8 +259,36 @@ def obs_window(star, f0, f1):
 
 
 def star_block(it, st, c, star, pids_all, gl, fwhm=None):
-    """Per-star pieces for chunk c. Returns dict with J (npix x [pids_all + 3 nuisance]), Jg (npix x len(gl)),
-    r, wt, v0 or None if no data."""
+    """Linearized model of one star in one chunk.
+
+    Builds the corner-interpolated, broadened base model, fits the nuisance parameters (velocity, linear continuum)
+    with the line parameters fixed, masks pixels no parameter can explain (``MASK_RESID``; rescued lines protected)
+    and deep cores (``DEEP_CORE``), and assembles the Jacobian.
+
+    Parameters
+    ----------
+    it : int
+        Iteration.
+    st : dict
+        State.
+    c : int
+        Chunk.
+    star : str
+        Star.
+    pids_all : numpy.ndarray
+        Active parameter ids of the chunk.
+    gl : list of tuple
+        Global parameters (:func:`glob_list`).
+    fwhm : float, optional
+        Broadening (km/s) instead of the star's ``fwhm`` (used by :func:`broadening`).
+
+    Returns
+    -------
+    dict or None
+        ``J`` (npix x [len(pids_all) + 3]: line parameters, then velocity, a0, a1), ``Jg`` (npix x len(gl)), residual
+        ``r``, weights ``wt``, velocity ``v``, ``have`` (parameters with a response), pixel arrays ``w``, ``f``,
+        ``cont``, ``m`` and counts. None when there is no synthesis or fewer than 20 usable pixels.
+    """
     rf = C.RUNDIR + "iter{:02d}/{}_c{:04d}.npz".format(it, star, c)
     if not os.path.exists(rf) or star not in DATA.obs:
         return None
@@ -212,7 +375,28 @@ def star_block(it, st, c, star, pids_all, gl, fwhm=None):
 
 
 def chunk_system(it, st, c, gl, prune):
-    """Normal-equation pieces of chunk c (local = line params + 3 nuisance per star)."""
+    """Normal equations of one chunk (all stars), with pruning.
+
+    Parameters
+    ----------
+    it : int
+        Iteration.
+    st : dict
+        State.
+    c : int
+        Chunk.
+    gl : list of tuple
+        Global parameters.
+    prune : bool
+        Freeze insensitive (data-only sigma > ``SENS_MAX_SIG``) and degenerate (abs(rho) > ``RHO_TIE``) parameters.
+
+    Returns
+    -------
+    dict or None
+        Local matrix ``A``, local-global block ``Ag``, global block ``Agg``, right-hand sides ``b``, ``bg`` (priors
+        included), parameter bookkeeping (``pids``, ``keep``, ``frozen``, ``sig_data``) and per-star chi2,
+        velocities and pixel counts. None if the chunk has no data or no parameters.
+    """
     pids = np.where(st["p_active"] & (DATA.fam["chunk"][st["p_fam"]] == c))[0]
     blocks = {s: star_block(it, st, c, s, pids, gl) for s in C.STARS}
     blocks = {s: b for s, b in blocks.items() if b is not None}
@@ -286,7 +470,23 @@ def chunk_system(it, st, c, gl, prune):
 
 
 def solve_local(S, dg, st):
-    """local step with step limits and bounds (active set); returns full local step vector"""
+    """Local step of a chunk given the global step.
+
+    Parameters
+    ----------
+    S : dict
+        Output of :func:`chunk_system`.
+    dg : numpy.ndarray
+        Global (abundance) step.
+    st : dict
+        State.
+
+    Returns
+    -------
+    numpy.ndarray
+        Step of the kept line parameters followed by the nuisance parameters, within the bounds and the
+        per-iteration step limits (``MAXSTEP``, ``p_trust``), by an active-set re-solve.
+    """
     A, b = S["A"], S["b"] - S["Ag"] @ dg
     kp = S["pids"][S["keep"]]
     nl = len(kp)
@@ -312,6 +512,20 @@ def solve_local(S, dg, st):
 
 
 def broadening(it, star, grid):
+    """Chi2 of weak lines against the broadening FWHM (prints a table and the best value).
+
+    Only pixels away (> 1.5 Angstrom) from strong families and with model depth < 0.3 count, so that damping does
+    not drive the width.
+
+    Parameters
+    ----------
+    it : int
+        Iteration (needs its synthesis in ``runs/``).
+    star : str
+        Star.
+    grid : numpy.ndarray
+        FWHM values (km/s).
+    """
     st = load_state(it)
     tot = np.zeros(len(grid))
     for c in range(len(DATA.ch["c0"])):
@@ -333,6 +547,7 @@ def broadening(it, star, grid):
 
 
 def main():
+    """Command-line entry point (``python -m astrogf.solve``); see the module docstring."""
     ap = argparse.ArgumentParser()
     ap.add_argument("iter", type=int)
     ap.add_argument("--no-prune", action="store_true")
@@ -514,7 +729,9 @@ def main():
 
 
 class _LazyData:
-    """the fit's setup files, read on first use (so the module imports, and --help works, outside a fit directory)"""
+    """Proxy for :class:`Data` that reads the setup files on first attribute access, so the module imports (and
+    ``--help`` works) outside a fit directory.
+    """
     _d = None
 
     def __getattr__(self, k):

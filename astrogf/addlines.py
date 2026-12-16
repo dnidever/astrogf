@@ -1,12 +1,20 @@
-"""Add lines from another list (e.g. APOGEE DR17, 15000-17000 A) that our starting list lacks -> a merged list.
+"""Add lines from another list (e.g. APOGEE DR17, 15000-17000 A) that the starting list lacks: a merged list.
 
-usage: python -m astrogf.addlines BASE.11 OTHER.11 OUT.11 [--report OUT_added.txt]
-A line of OTHER has a counterpart in BASE if BASE has a line of the same species within 0.05 A whose lower-level
-energy agrees within 50 cm-1 (the smaller of the two stored energies is used: BASE sometimes stores them swapped).
-Lines without a counterpart are added with OTHER's parameters, except "pairs": BASE has the same species and lower
-level (within 50 cm-1) within 3 A but at another wavelength. Those are probably one transition with a wavelength
-error in one of the lists; they are not added but listed in the report (type "pair") to be checked on the atlases.
-The merged list is sorted by wavelength and keeps BASE's end record; the .00 is rewritten.
+Usage
+-----
+::
+
+    python -m astrogf.addlines BASE.11 OTHER.11 OUT.11 [--report OUT_added.txt]
+
+Notes
+-----
+A line of OTHER has a counterpart in BASE if BASE has a line of the same species within 0.05 Angstrom whose
+lower-level energy agrees within 50 cm-1 (the smaller of the two stored energies is used: BASE sometimes stores
+them swapped). Lines without a counterpart are added with OTHER's parameters, except "pairs": BASE has the same
+species and lower level (within 50 cm-1) within 3 Angstrom but at another wavelength. Those are probably one
+transition with a wavelength error in one of the lists; they are not added but listed in the report (type
+``pair``) to be checked on the atlases. The merged list is sorted by wavelength and keeps BASE's end record; the
+``.00`` is rewritten. Use the merged list as ``AGF_ATOMLIST``.
 """
 import argparse
 import numpy as np
@@ -15,6 +23,7 @@ from .listcmp import species
 
 
 def main():
+    """Command-line entry point (``python -m astrogf.addlines``); see the module docstring."""
     ap = argparse.ArgumentParser()
     ap.add_argument("base"); ap.add_argument("other"); ap.add_argument("out")
     ap.add_argument("--report", default=None)

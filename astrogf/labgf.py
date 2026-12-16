@@ -1,13 +1,30 @@
-"""Laboratory gf priors: match NIST ASD lines to the candidate families -> setup/prior_override.txt
+"""Laboratory gf priors: match NIST ASD (and APOGEE DR17 lab) lines to the candidate families.
 
-usage: python -I -m astrogf.labgf NIST_DIR [--apogee LINELIST.txt] [--out FILE] [--sigfac 1.0] [--bndfac 2.0] [--maxgrade D] [--dw 0.04] [--de 1.5]
-NIST_DIR holds one tab-delimited NIST ASD lines query per spectrum (Fe_I.tsv, ...: air wavelengths in A, log_gf, Acc,
-Ei, Ek, tp_ref; see README). Each NIST line with a log gf and an accuracy grade at least MAXGRADE is matched to a
-family when every member of the family matches a NIST line (same species, within DW A, lower level within DE cm-1;
-HFS components share a NIST line; upper levels must agree too, where known). The family's lab offset is log(sum of the matched NIST gf) - log(sum of the members' gf). Written per family:
+Writes ``setup/prior_override.txt``, read by :mod:`astrogf.setup`.
+
+Usage
+-----
+::
+
+    python -I -m astrogf.labgf NIST_DIR [--apogee LINELIST.txt] [--out FILE] [--sigfac 1.0] [--bndfac 2.0]
+                               [--maxgrade D] [--dw 0.04] [--de 1.5]
+                               [--free diag/iterNN_params.txt [--nsig 3] [--keep-grade A]]
+
+Notes
+-----
+``NIST_DIR`` holds one tab-delimited NIST ASD lines query per spectrum (``Fe_I.tsv``, ...: air wavelengths in
+Angstrom, log_gf, Acc, Ei, Ek, tp_ref). Each NIST line with a log gf and an accuracy grade at least ``MAXGRADE``
+is matched to a family when every member of the family matches a NIST line (same species, within ``DW``
+Angstrom, lower level within ``DE`` cm-1; HFS components share a NIST line; upper levels must agree too, where
+known). Lab gf of the APOGEE DR17 master list (Ruffoni, Pickering, Lawler, Wood, ...) supersede NIST. The
+family's lab offset is log(sum of the matched lab gf) - log(sum of the members' gf). Written per family::
+
     wave(A) code sigma lo hi centre   # species grade ref dloggf
-sigma = SIGFAC x the grade's uncertainty in dex (at least 0.02), bounds centre +/- BNDFAC x the grade's uncertainty
-(at least 0.05): the fit can move a lab gf only within its quoted error. Run with -I (reads downloaded files).
+
+sigma = ``SIGFAC`` x the grade's uncertainty in dex (at least 0.02); bounds centre +- ``BNDFAC`` x the grade's
+uncertainty (at least 0.05): the fit can move a lab gf only within its quoted error. ``--free``: a fit without
+lab priors; lab gf it rejects at > ``--nsig`` sigma (NIST grades at least ``--keep-grade`` exempt) are dropped and listed in
+``*_review.txt``. Run with ``-I`` (it reads downloaded files).
 """
 import os, sys, glob, argparse
 import numpy as np
@@ -26,6 +43,17 @@ ROMAN = {"I": 0, "II": 1, "III": 2}
 
 
 def fnum(x):
+    """Parse a NIST table number (quotes, brackets and flags stripped).
+
+    Parameters
+    ----------
+    x : str
+
+    Returns
+    -------
+    float
+        NaN if not a number.
+    """
     x = x.strip().strip('"').strip("[]()+?*")
     try:
         return float(x)
@@ -34,6 +62,18 @@ def fnum(x):
 
 
 def read_nist(fn):
+    """Read one NIST ASD lines table (``EL_ION.tsv``).
+
+    Parameters
+    ----------
+    fn : str
+
+    Returns
+    -------
+    list of dict
+        Electric-dipole lines with a log gf and an accuracy grade: ``code``, ``w`` (air, Angstrom), ``lgf``,
+        ``grade``, ``err`` (dex), ``el``, ``eu`` (cm-1), ``ref``, ``sp``.
+    """
     el, ion = os.path.basename(fn)[:-4].split("_")
     code = SYM.index(el) + 1 + ROMAN[ion] / 100.0
     lines = open(fn, errors="replace").read().splitlines()
@@ -65,11 +105,24 @@ def read_nist(fn):
 
 
 def read_apogee(fn):
-    """APOGEE master line list (linelist.YYYYMMDD*.txt, SDSS speclib/linelists): lines with an improved lab log gf
-    (newgf, cols 19-25), its error (enewgf, 27-30) and a source (snewgf, 32-34). Its NIST (NIS) values are used only
-    for lines missing from the NIST tables. Wavelengths in nm, air. Hyperfine components (fraction in cols 137-142) carry the
-    line's total lab gf: components of one line (same species, lab gf and lower level, within 1 A) share a group id,
-    so the line's gf is counted once."""
+    """Read the lab gf of the APOGEE DR17 master line list.
+
+    Lines with an improved lab log gf (``newgf``, cols 19-25), its error (``enewgf``, 27-30) and source
+    (``snewgf``, 32-34). Wavelengths in nm, air. Hyperfine components (fraction in cols 137-142) carry the line's
+    total lab gf: components of one line (same species, lab gf and lower level, within 1 Angstrom) share a group id
+    ``grp``, so the line's gf is counted once. Its NIST (NIS) values are used only for lines missing from the NIST
+    tables.
+
+    Parameters
+    ----------
+    fn : str
+        ``linelist.YYYYMMDD*.txt``.
+
+    Returns
+    -------
+    list of dict
+        As :func:`read_nist`, with grade ``"L"``, plus ``grp`` and ``hfs``.
+    """
     out = []
     for l in open(fn, errors="replace"):
         if len(l) < 142:
@@ -96,6 +149,7 @@ def read_apogee(fn):
 
 
 def main():
+    """Command-line entry point (``python -I -m astrogf.labgf``); see the module docstring."""
     ap = argparse.ArgumentParser()
     ap.add_argument("nist_dir")
     ap.add_argument("--out", default=None)

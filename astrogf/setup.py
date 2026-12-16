@@ -1,16 +1,31 @@
-"""Step 1: candidate lines, families, chunks, coverage and initial parameters -> setup/ and state/iter00.npz.
+"""Candidate lines, families, chunks, coverage and initial parameters: ``setup/`` and ``state/iter00.npz``.
 
-usage: python -m astrogf.setup [--rescue RESCUE.txt] [--init-state STATE.npz --init-families FAMILIES.npz]
-Rerun whenever obs/ changes (e.g. when more solar atlas arrives) -- before the first real iteration.
-  --rescue        lines from astrogf.rescue (far too weak in the starting list): their families become candidates
-                  and start at the rescue offset
-  --init-state    start values (gf, damping, Arcturus abundances) from an earlier fit, matched by family
-                  (matched line by line on species and wavelength, so they carry over to a list with added lines;
-                  --init-list: that fit's starting list, if not ATOMLIST)
+Usage
+-----
+::
 
-Candidates: families whose strength proxy (a crude log line-to-continuum opacity ratio, see proxy()) exceeds
-PROXY_MIN in either star and that have usable atlas pixels in at least one star. The proxy only needs to be
-generous: iteration 0 measures each parameter's real sensitivity from its Jacobian and prunes the useless ones.
+    python -m astrogf.setup [--rescue RESCUE.txt] [--init-state STATE.npz --init-families FAMILIES.npz]
+                            [--init-list LIST.11] [--reset RESET.txt]
+
+Rerun whenever ``obs/`` changes, before the first real iteration.
+
+- ``--rescue``: lines from :mod:`astrogf.rescue` (far too weak in the starting list): their families become
+  candidates and start at the rescue offset.
+- ``--init-state``: start values (gf, damping, abundances) from an earlier fit, matched line by line on species
+  and wavelength, so they carry over to a list with added lines. ``--init-list``: that fit's starting list, if
+  not ``ATOMLIST``. ``--reset``: lines (rescue format) whose warm-start values are ignored.
+
+Notes
+-----
+Candidates are families whose strength proxy (a crude log line-to-continuum opacity ratio, see :func:`proxy`)
+exceeds ``PROXY_MIN`` in some star and that have usable atlas pixels in at least one star. The proxy only needs
+to be generous: iteration 0 measures each parameter's real sensitivity from its Jacobian and prunes the useless
+ones. Every family gets a gf parameter; families above ``STRONG_PROXY`` with a vdW constant also get a damping
+parameter. Chunk edges are placed in gaps between influence intervals. Lab gf priors are read from
+``setup/prior_override.txt`` (``wave code sigma lo hi [centre]``, see :mod:`astrogf.labgf`).
+
+Outputs: ``setup/families.npz``, ``setup/chunks.npz``, ``setup/rescued.npz``, ``setup/summary.json`` and
+``state/iter00.npz``.
 """
 import os, sys, json, argparse
 import numpy as np
@@ -24,8 +39,27 @@ IP = {1: 13.6, 2: 24.6, 3: 5.39, 4: 9.32, 5: 8.30, 6: 11.26, 7: 14.53, 8: 13.62,
 
 
 def proxy(a, idx, star):
-    """log10 of a crude line/continuum opacity ratio: log gf + log(N_X/N_H) + log(ion fraction) - theta chi_low
-    + log(lambda/1 um). Partition functions and the continuum's wavelength dependence are ignored."""
+    """Strength proxy of lines in a star.
+
+    A crude log10 line-to-continuum opacity ratio:
+    log gf + log(N_X/N_H) + log(ionisation fraction) - theta chi_low + log(lambda / 1 micron), with theta = 5040/T at
+    the star's representative layer ``proxy_t`` = (T, log Pe). Partition functions and the continuum's wavelength
+    dependence are ignored. Ions above the first and hydrogen get -99.
+
+    Parameters
+    ----------
+    a : numpy.ndarray
+        Line list.
+    idx : numpy.ndarray
+        Indices of the lines.
+    star : str
+        Star name (``config.ALL_STARS``).
+
+    Returns
+    -------
+    numpy.ndarray
+        Proxy per line. Compared with ``PROXY_MIN`` (candidate) and ``STRONG_PROXY`` (damping parameter).
+    """
     v = a["v"][idx]
     ab = C.abundances(star)
     Z = np.floor(v[:, 1] + 1e-6).astype(int)
@@ -41,14 +75,41 @@ def proxy(a, idx, star):
 
 
 def coverage(obs, lo, hi, pad=0.3):
-    """fraction of usable atlas pixels in [lo-pad, hi+pad] (0 if fewer than 5 pixels)"""
+    """Fraction of usable atlas pixels around a family.
+
+    Parameters
+    ----------
+    obs : dict
+        Prepared spectrum (``wave``, ``ok``).
+    lo, hi : float
+        Wavelength extent of the family (Angstrom).
+    pad : float, optional
+        Padding on each side (Angstrom).
+
+    Returns
+    -------
+    float
+        Mean of ``ok`` in [lo - pad, hi + pad]; 0 if there are fewer than 5 pixels.
+    """
     w, ok = obs["wave"], obs["ok"]
     i0, i1 = np.searchsorted(w, [lo - pad, hi + pad])
     return ok[i0:i1].mean() if i1 - i0 >= 5 else 0.0
 
 
 def place_boundaries(lo_all, hi_all):
-    """chunk edges near WMIN + k*CHUNK, moved (within +-5 A) to the point least covered by influence intervals"""
+    """Chunk edges placed in gaps between influence intervals.
+
+    Parameters
+    ----------
+    lo_all, hi_all : numpy.ndarray
+        Influence intervals of all candidate parameters (Angstrom).
+
+    Returns
+    -------
+    numpy.ndarray
+        Edges from ``WMIN`` to ``WMAX``: nominal edges every ``CHUNK`` Angstrom, each moved within +-5 Angstrom to the
+        point covered by the fewest intervals.
+    """
     grid = np.arange(C.WMIN - 10, C.WMAX + 10, 0.05)
     cov = np.zeros(len(grid))
     i0 = np.searchsorted(grid, lo_all)
@@ -67,6 +128,7 @@ def place_boundaries(lo_all, hi_all):
 
 
 def main():
+    """Command-line entry point (``python -m astrogf.setup``); see the module docstring."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--rescue", default=None)
     ap.add_argument("--init-state", default=None)

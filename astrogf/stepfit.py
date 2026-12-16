@@ -1,25 +1,40 @@
 """Step 1 of the staged calibration: fit one star's atmosphere and abundances with the line list fixed.
 
-usage: python -m astrogf.stepfit STAR ITER NCPU [--chunks I0:I1] [--every N] [--niter 8] [--out JSON]
-                             [--teff-sig 80] [--logg-sig 0.15] [--xm-sig 0.3] [--start JSON]
-The line list is the starting list plus the gf / damping offsets of state ITER in AGF_ROOT (e.g. the Sun-only step 0).
+Usage
+-----
+::
+
+    python -m astrogf.stepfit STAR ITER NCPU [--chunks I0:I1] [--every N] [--niter 8] [--out JSON]
+                              [--teff-sig 80] [--logg-sig 0.15] [--xm-sig 0.3] [--fix teff,logg]
+                              [--lab-only Z,Z] [--labfile FILE] [--lab-win 0.5]
+                              [--xh-prior Z:v:s,...] [--xm-prior Z:v:s,...] [--maskres 0.10] [--start JSON]
+
+The line list is the starting list plus the gf / damping offsets of state ITER in ``AGF_ROOT`` (e.g. the
+Sun-only step 0). Writes ``OUT`` (default ``ROOT/stars/STAR.json``): parameters, errors, the history and
+per-chunk chi2. A directory of these files is what ``AGF_STARFIT`` reads. Scratch only: nothing in ``runs/`` or
+``state/`` is touched.
+
+Notes
+-----
 Parameters (Gauss-Newton with priors):
-  Teff, log g   Gaussian priors on the configured (literature) values: interferometric / asteroseismic, more
-                fundamental than an H-band spectrum (--teff-sig, --logg-sig)
-  [M/H]         model atmosphere metallicity; every abundance scales with it, and [Fe/M] = 0, so [M/H] = [Fe/H]
-  vmicro        microturbulence (km/s)
-  fwhm          Gaussian broadening after synthesis (km/s): instrument, macroturbulence, rotation
-  [X/M]         per element with lines in the star (C, N, O included; Fe tied to [M/H]); prior 0 +/- --xm-sig
-                around the start value
-Model: in every chunk the spectrum is the trilinear interpolation of the 8 MARCS corners around (Teff, log g, [M/H])
-(alpha fixed at the star's am); the derivatives in Teff / log g / [M/H]-atmosphere are analytic from the corner
-weights. The vmicro and abundance derivatives are finite differences at the corner of largest weight (approximate
-Jacobian, exact residual, as in the line-list fit). [M/H] also moves every abundance: its derivative adds all element
-derivatives of the chunk. Per chunk, a velocity and a linear continuum are fitted and projected out.
-Pixels: the star's usable atlas pixels (telluric mask, weights as in the line-list fit), without deep cores, and
-without pixels the first model misses by more than --maskres (unidentified features, kept fixed afterwards).
-Writes OUT (default ROOT/stars/STAR.json): parameters, errors, the history, and per-chunk chi2.
-Scratch only: nothing in runs/ or state/ is touched.
+
+- Teff, log g: Gaussian priors on the configured (literature) values, which are interferometric /
+  asteroseismic and more fundamental than an H-band spectrum (``--teff-sig``, ``--logg-sig``); or held with
+  ``--fix``.
+- [M/H]: model-atmosphere metallicity; every abundance scales with it and [Fe/M] = 0, so [M/H] = [Fe/H].
+- vmicro: microturbulence (km/s).
+- fwhm: Gaussian broadening after synthesis (km/s): instrument, macroturbulence, rotation.
+- [X/M]: per element with lines in the star (C, N, O included; Fe tied to [M/H]); prior 0 +- ``--xm-sig``
+  around the start value, or ``--xm-prior`` / ``--xh-prior`` (literature). ``--lab-only`` elements take their
+  abundance from lab-gf lines only.
+
+Model: in every chunk the spectrum is the trilinear interpolation of the 8 MARCS corners around
+(Teff, log g, [M/H]) (alpha fixed at the star's ``am``); the derivatives in Teff, log g and [M/H] (atmosphere)
+are analytic from the corner weights. The vmicro and abundance derivatives are finite differences at the corner
+of largest weight (approximate Jacobian, exact residual, as in the line-list fit). [M/H] also moves every
+abundance: its derivative adds all element derivatives of the chunk. Per chunk, a velocity and a linear
+continuum are fitted and projected out. Pixels: the star's usable pixels (weights as in the line-list fit),
+without deep cores and without pixels the first model misses by more than ``--maskres``.
 """
 import os, sys, json, shutil, tempfile, argparse
 from multiprocessing import Pool
@@ -41,7 +56,20 @@ DVT, DAB, DFW = 0.25, 0.15, 0.5
 
 
 def cell(t, g, z, pp):
-    """the 8 corners (t, g, z) around a point and trilinear weights + their derivatives"""
+    """MARCS grid cell around a point, with trilinear weights and their derivatives.
+
+    Parameters
+    ----------
+    t, g, z : float
+        Teff (K), log g, [M/H].
+    pp : bool
+        Plane-parallel (dwarf) grid; else spherical.
+
+    Returns
+    -------
+    list of dict
+        The 8 corners: ``t``, ``g``, ``z``, weight ``w`` and the weight derivatives ``dt``, ``dg``, ``dz``.
+    """
     i = int(np.clip(np.searchsorted(T_NODES, t) - 1, 0, len(T_NODES) - 2))
     t0, t1 = T_NODES[i], T_NODES[i + 1]
     gl = (3.5, 5.5) if pp else (-0.5, 3.0)
@@ -60,7 +88,17 @@ def cell(t, g, z, pp):
 
 
 def abund(P):
-    """log eps (99) for parameters P"""
+    """log epsilon (99) for stepfit parameters.
+
+    Parameters
+    ----------
+    P : dict
+        Parameters with ``mh`` and ``xm`` ({Z: [X/M]}); the alpha enhancement is the star's ``am``.
+
+    Returns
+    -------
+    numpy.ndarray
+    """
     sys.path.insert(0, C.SYNPY)
     from synspec import atomic
     sol = atomic.solar().copy()
@@ -74,6 +112,18 @@ def abund(P):
 
 
 def task(job):
+    """Synthesize one chunk for one model and abundance set (pool worker).
+
+    Parameters
+    ----------
+    job : tuple
+        ``(chunk, kind, model_file, abund, vmicro)``.
+
+    Returns
+    -------
+    tuple
+        ``(chunk, kind, wave, spec)``; `wave` is the error's repr on failure.
+    """
     c, kind, model, ab, vt = job
     star = G["star"]
     s = dict(G["base"]); s.update(corners=[(model, 1.0)], vmicro=float(vt), mh=0.0)
@@ -89,7 +139,22 @@ def task(job):
 
 
 def chunk_elements(a, idx, star):
-    """free elements with lines the star can see in this sub-list (C, N, O, Fe always)"""
+    """Elements with lines the star can see in a sub-list.
+
+    Parameters
+    ----------
+    a : numpy.ndarray
+        Line list.
+    idx : numpy.ndarray
+        Lines of the chunk.
+    star : str
+        Star.
+
+    Returns
+    -------
+    list of int
+        Atomic numbers among ``ZFREE`` with a line above ``PROXY_MIN - 0.5``, plus C, N, O and Fe.
+    """
     from . import setup as agf_setup
     v = a["v"][idx]
     Z = np.floor(v[:, 1] + 1e-6).astype(int)
@@ -99,6 +164,7 @@ def chunk_elements(a, idx, star):
 
 
 def main():
+    """Command-line entry point (``python -m astrogf.stepfit``); see the module docstring."""
     ap = argparse.ArgumentParser()
     ap.add_argument("star"); ap.add_argument("iter", type=int); ap.add_argument("ncpu", type=int)
     ap.add_argument("--chunks", default=None)

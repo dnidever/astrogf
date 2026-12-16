@@ -1,11 +1,18 @@
-"""Lines in the APOGEE DR17 atomic list (15000-17000 A) with no counterpart in our starting list.
+"""Lines of the APOGEE DR17 atomic list (15000-17000 A) with no counterpart in the starting list.
 
-usage: python -m astrogf.dr17_extra [DR17.11] [--missing diag/missing_X.txt] [--out diag/dr17_extra.txt]
-A DR17 line has a counterpart if our list has a line of the same species within 0.05 A whose lower-level energy
-agrees within 50 cm-1 (our list sometimes stores E_low/E_up swapped: the smaller of the two is used).
-Only lines that matter are listed: strength proxy (agf_setup.proxy, at DR17's gf) above PROXY_MIN in the Sun or
-in Arcturus. With --missing (astrogf.missing output), each is flagged if an unexplained absorption feature lies
-within 0.1 A, i.e. the atlases support it.
+Usage
+-----
+::
+
+    python -m astrogf.dr17_extra [DR17.11] [--missing diag/missing_X.txt] [--out diag/dr17_extra.txt]
+
+Notes
+-----
+A DR17 line has a counterpart if our list has a line of the same species within 0.05 Angstrom whose lower-level
+energy agrees within 50 cm-1 (the smaller of the two stored energies is used). Only lines that matter are listed:
+strength proxy (:func:`astrogf.setup.proxy`, at DR17's gf) above ``PROXY_MIN`` in the Sun or in Arcturus. With
+``--missing`` (:mod:`astrogf.missing` output), each is flagged if an unexplained absorption feature lies within
+0.1 Angstrom, i.e. the atlases support it.
 """
 import os, argparse
 import numpy as np
@@ -16,6 +23,7 @@ from .listcmp import species
 
 
 def main():
+    """Command-line entry point (``python -m astrogf.dr17_extra``); see the module docstring."""
     ap = argparse.ArgumentParser()
     ap.add_argument("dr17", nargs="?", default=os.path.expanduser(os.environ.get("AGF_DR17", "~/dr17_linelists/dr17atoms.11")))
     ap.add_argument("--missing", default=None)

@@ -14,11 +14,17 @@ dependencies = ["numpy", "scipy", "matplotlib", "astropy"]
 # synspec (the synple-derived python package and the synspec54 binary) is not on PyPI: point AGF_SYNSPEC at its
 # install (python/ and bin/); MARCS atmospheres via AGF_MARCS. See README.md.
 
+[project.optional-dependencies]
+docs = ["sphinx>=5", "sphinx-rtd-theme"]
+
 [project.urls]
 Homepage = "https://github.com/dnidever/astrogf"
 
 [project.scripts]
 astrogf-addlines = "astrogf.addlines:main"
+astrogf-apply = "astrogf.apply:main"
+astrogf-carrier = "astrogf.carrier:main"
+astrogf-compare-dr17 = "astrogf.compare_dr17:main"
 astrogf-download = "astrogf.download:main"
 astrogf-export = "astrogf.export:main"
 astrogf-dr17-extra = "astrogf.dr17_extra:main"
@@ -28,6 +34,7 @@ astrogf-linewidth = "astrogf.linewidth:main"
 astrogf-listcmp = "astrogf.listcmp:main"
 astrogf-missing = "astrogf.missing:main"
 astrogf-obs = "astrogf.obs:main"
+astrogf-plot = "astrogf.plot:main"
 astrogf-qa = "astrogf.qa:main"
 astrogf-rescue = "astrogf.rescue:main"
 astrogf-run = "astrogf.run:main"

@@ -1,14 +1,22 @@
 """Broadening of each star from Gaussian fits to individual lines.
 
-usage: python -m astrogf.linewidth ITER [--stars a,b] [--chunks I0:I1] [--out PNG]
-For every chunk with a synthesis in runs/iterNN, finds absorption lines in the observed spectrum (local minima,
-depth 0.05-0.5, no comparable neighbour within the fit window), and fits a Gaussian + linear continuum to the same
-line in (a) the observed spectrum, (b) the corner-interpolated synspec model WITHOUT the extra broadening and
-(c) that model convolved with the star's configured fwhm (check: should return the configured value).
-Gaussian widths add in quadrature, so each line gives  FWHM_b = sqrt(FWHM_obs^2 - FWHM_model^2)  in km/s: the
-broadening (macroturbulence + rotation + instrument) beyond what synspec already puts in the line (thermal,
-microturbulence, damping, saturation). Independent of the line's depth, so of gf and abundances.
-Keeps lines where all fits converge, residual rms < 15% of the depth, and the observed and model centres agree.
+Usage
+-----
+::
+
+    python -m astrogf.linewidth ITER [--stars a,b] [--chunks I0:I1] [--out PNG]
+
+Notes
+-----
+For every chunk with a synthesis in ``runs/iterNN``, finds absorption lines in the observed spectrum (local
+minima, depth 0.05-0.5, no comparable neighbour within the fit window) and fits a Gaussian + linear continuum
+to the same line in (a) the observed spectrum, (b) the corner-interpolated synspec model without the extra
+broadening and (c) that model convolved with the star's configured ``fwhm`` (a check: it should return the
+configured value). Gaussian widths add in quadrature, so each line gives
+FWHM_b = sqrt(FWHM_obs**2 - FWHM_model**2) in km/s: the broadening (macroturbulence + rotation + instrument)
+beyond what synspec already puts in the line (thermal, microturbulence, damping, saturation). It is independent
+of the line's depth, so of gf and abundances. Lines are kept where all fits converge, the residual rms is below
+15 % of the depth, and the observed and model centres agree.
 """
 import os, sys, argparse
 import numpy as np
@@ -20,10 +28,25 @@ CL = 299792.458
 
 
 def g(x, c0, c1, d, mu, s):
+    """Gaussian absorption line on a linear continuum: c0 + c1 x - d exp(-(x - mu)**2 / (2 s**2))."""
     return c0 + c1 * x - d * np.exp(-0.5 * ((x - mu) / s) ** 2)
 
 
 def fitg(x, y, mu0, s0):
+    """Fit :func:`g` to a line.
+
+    Parameters
+    ----------
+    x, y : numpy.ndarray
+        Pixels.
+    mu0, s0 : float
+        Start centre and sigma.
+
+    Returns
+    -------
+    tuple or None
+        ``(params, rms_residual)``, None if the fit fails or depth / sigma are not positive.
+    """
     try:
         p, _ = curve_fit(g, x, y, p0=[np.max(y), 0.0, np.max(y) - np.min(y), mu0, s0], maxfev=4000)
     except Exception:                                  # noqa: BLE001
@@ -35,6 +58,7 @@ def fitg(x, y, mu0, s0):
 
 
 def main():
+    """Command-line entry point (``python -m astrogf.linewidth``); see the module docstring."""
     ap = argparse.ArgumentParser()
     ap.add_argument("iter", type=int)
     ap.add_argument("--stars", default=",".join(C.STARS))

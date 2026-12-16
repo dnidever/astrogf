@@ -1,14 +1,26 @@
 """Export the prepared spectra (obs/STAR.npz) as gzipped FITS tables for distribution.
 
-usage: python -m astrogf.export [STAR ...] [--obs DIR] [--out DIR]     (default: all four stars, obs/ -> spectra/)
-Writes OUT/astrogf_STAR.fits.gz: a primary HDU with the provenance header and one binary table "SPECTRUM":
-  WAVE   air wavelength (A), in the star's rest frame (residual per-region velocities below 1 km/s)
-  FLUX   normalized flux (Sun: disk-centre intensity; stars: flux); NaN where there are no data
-  MASK   1 = usable pixel (telluric, gap and artefact masks; 2-5 pixel islands between masked regions removed)
-  TELL   telluric transmission at the pixel (Sun: NSO model; Arcturus: atlas mean of the seasons; Aldebaran and
-         eps Eri: the corrected transmission of the co-add, 0 where nothing was co-added)
-  SIGMA  per-pixel 1-sigma noise of the normalized flux (Aldebaran, eps Eri; NaN where unknown / for the atlases)
-  NSPEC  number of spectra co-added at the pixel (Aldebaran, eps Eri; 0 for the atlases)
+Usage
+-----
+::
+
+    python -m astrogf.export [STAR ...] [--obs DIR] [--out DIR]
+
+Default: the four stars of ``SRC``, ``obs/`` to ``spectra/``.
+
+Outputs
+-------
+``OUT/astrogf_STAR.fits.gz``: a primary HDU with the provenance header and one binary table ``SPECTRUM``:
+
+=========  ==================================================================================================
+``WAVE``   air wavelength (Angstrom) in the star's rest frame (residual per-region velocities below 1 km/s)
+``FLUX``   normalized flux (Sun: disk-centre intensity; stars: flux); NaN where there are no data
+``MASK``   1 = usable pixel (telluric, gap and artefact masks; 2-5 pixel islands between masked regions removed)
+``TELL``   telluric transmission at the pixel (Sun: NSO model; Arcturus: atlas mean of the seasons; Aldebaran
+           and eps Eri: the corrected transmission of the co-add, 0 where nothing was co-added)
+``SIGMA``  per-pixel 1-sigma noise of the normalized flux (co-adds; NaN where unknown / for the atlases)
+``NSPEC``  number of spectra co-added at the pixel (co-adds; 0 for the atlases)
+=========  ==================================================================================================
 """
 import os, argparse, subprocess
 import numpy as np
@@ -42,6 +54,20 @@ SRC = {
 
 
 def clean_mask(ok, minrun):
+    """Drop usable runs shorter than `minrun` pixels.
+
+    Parameters
+    ----------
+    ok : numpy.ndarray
+        Usable-pixel mask.
+    minrun : int
+        Minimum run length.
+
+    Returns
+    -------
+    numpy.ndarray
+        Cleaned boolean mask.
+    """
     ok = ok.astype(bool).copy()
     d = np.diff(np.concatenate([[0], ok.astype(int), [0]]))
     for a, b in zip(np.where(d == 1)[0], np.where(d == -1)[0]):
@@ -51,6 +77,19 @@ def clean_mask(ok, minrun):
 
 
 def export(star, obsdir, outdir, version):
+    """Write one star's prepared spectrum as a gzipped FITS table.
+
+    Parameters
+    ----------
+    star : str
+        Star (a key of ``SRC``).
+    obsdir : str
+        Directory with ``STAR.npz`` (and ``STAR_reduce.txt``, copied along).
+    outdir : str
+        Output directory: ``astrogf_STAR.fits.gz``.
+    version : str
+        Written to the ``CREATOR`` keyword.
+    """
     from astropy.io import fits
     from . import config as C
     o = np.load(os.path.join(obsdir, star + ".npz"))
@@ -100,6 +139,7 @@ def export(star, obsdir, outdir, version):
 
 
 def main():
+    """Command-line entry point (``python -m astrogf.export``); see the module docstring."""
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("stars", nargs="*", default=list(SRC))
     ap.add_argument("--obs", default="obs")
