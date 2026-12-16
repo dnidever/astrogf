@@ -19,10 +19,12 @@ any synspec list, wavelength range and set of well-observed stars can be calibra
    :caption: User guide
 
    install
+   using
    method
    pipeline
    configuration
    outputs
+   citing
 
 .. toctree::
    :maxdepth: 2
